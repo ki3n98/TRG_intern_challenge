@@ -1,34 +1,9 @@
 # Process Part 1
 
-1. First, since I am working in WSL, I hosted the webpage locally with `python3 -m http.server 8000`.
-2. I identified the FAQ and its elements using F12 (DevTools).
-3. I found the relevant elements in the FAQ HTML section: the `.faq-a.open` CSS class and the `toggleFaq(btn)` JavaScript function.
-4. I added the closing logic to `toggleFaq(btn)`:
-```
-  if (isOpen) {
-    answer.classList.remove('open');
-    btn.classList.remove('open');
-  }
-  else {
-    answer.classList.add('open');
-    btn.classList.add('open');
-  }
+I worked in WSL, so I served the page locally with `python3 -m http.server 8000` and inspected it with DevTools (F12). That identified the FAQ markup and the two things driving it: the `.faq-a.open` CSS class and the `toggleFaq(btn)` JavaScript function.
 
-```
-5. I added logic to close all open FAQ sections when a new one is clicked, and removed the `isOpen` condition since no FAQ section will keep the `.open` class:
-```
-  function toggleFaq(btn) {
-    const answer = btn.nextElementSibling;
-    const isOpen = btn.classList.contains('open');
+Reading `toggleFaq(btn)` showed it only ever adds `.open` and has no closing logic at all, so that is where the bug is. My first change added the missing branch: when the clicked question is already open, it removes the `.open` class from both the answer and the button.
 
-    //close all opened faq
-    document.querySelectorAll('.faq-q.open, .faq-a.open').forEach(el => el.classList.remove('open'));
+I then added logic to close the FAQ sections that were still open before opening the clicked one. `toggleFaq` now strips `.open` from every `.faq-q.open` and `.faq-a.open` element first, then re-adds it to the clicked pair only when it wasn't already open. With the other sections cleared, the if/else collapses to a single `if (!isOpen)` block, and at most one FAQ is open at a time.
 
-    if (!isOpen) {
-      answer.classList.add('open');
-      btn.classList.add('open');
-    }
-  }
-```
-
-I did not use AI for this part.
+I did not use AI to solve this problem; I used it to write this process.md.
