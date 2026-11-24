@@ -877,8 +877,8 @@
     document.querySelectorAll('.faq-q.open, .faq-a.open').forEach(el => el.classList.remove('open'));
 
     if (!isOpen) {
-      answer.classList.remove('open');
-      btn.classList.remove('open');
+      answer.classList.add('open');
+      btn.classList.add('open');
     }
   }
 
