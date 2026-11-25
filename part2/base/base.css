@@ -1,0 +1,74 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,700&family=Playfair+Display:wght@400;700;900&display=swap');
+
+:root {
+  --sky-50: #f0f9ff;
+  --sky-100: #e0f2fe;
+  --sky-200: #bae6fd;
+  --sky-300: #7dd3fc;
+  --sky-400: #38bdf8;
+  --sky-500: #0ea5e9;
+  --sky-600: #0284c7;
+  --sky-700: #0369a1;
+  --slate-50: #f8fafc;
+  --slate-100: #f1f5f9;
+  --slate-200: #e2e8f0;
+  --slate-300: #cbd5e1;
+  --slate-400: #94a3b8;
+  --slate-500: #64748b;
+  --slate-600: #475569;
+  --slate-700: #334155;
+  --slate-800: #1e293b;
+  --slate-900: #0f172a;
+  --amber-400: #fbbf24;
+  --amber-500: #f59e0b;
+  --emerald-400: #34d399;
+  --emerald-500: #10b981;
+  --rose-500: #f43f5e;
+  --violet-500: #8b5cf6;
+  --radius: 12px;
+  --radius-lg: 20px;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 4%);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 6%);
+  --shadow-lg: 0 12px 40px rgb(0 0 0 / 8%);
+  --shadow-xl: 0 20px 60px rgb(0 0 0 / 10%);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  color: var(--slate-800);
+  background: var(--sky-50);
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4 { font-family: 'Playfair Display', serif; line-height: 1.15; }
+
+.btn {
+  padding: 14px 32px; border-radius: 100px; font-size: 1rem;
+  font-weight: 600; text-decoration: none; cursor: pointer;
+  border: none; transition: all 0.2s; display: inline-flex; align-items: center; gap: 8px;
+}
+
+.btn-primary {
+  background: var(--sky-500); color: #fff;
+  box-shadow: 0 4px 16px rgb(14 165 233 / 35%);
+}
+.btn-primary:hover { background: var(--sky-600); transform: translateY(-2px); box-shadow: 0 8px 24px rgb(14 165 233 / 40%); }
+
+.btn-secondary {
+  background: #fff; color: var(--slate-700); border: 1.5px solid var(--slate-200);
+}
+.btn-secondary:hover { border-color: var(--sky-300); background: var(--sky-50); }
+
+/* ── SECTION UTILITY ── */
+section { padding: 96px 24px; }
+.container { max-width: 1100px; margin: 0 auto; }
+
+.section-label {
+  font-size: 0.75rem; text-transform: uppercase; letter-spacing: 2.5px;
+  color: var(--sky-500); font-weight: 700; margin-bottom: 10px;
+}
+.section-title { font-size: clamp(2rem, 4vw, 3rem); font-weight: 900; margin-bottom: 16px; font-family: inherit; line-height: inherit; }
+.section-sub { font-size: 1.05rem; color: var(--slate-500); max-width: 560px; }

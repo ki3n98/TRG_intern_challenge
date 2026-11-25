@@ -1,0 +1,22 @@
+/* ── FAQ ── */
+.faq { background: var(--sky-50); }
+.faq-list { max-width: 680px; margin: 56px auto 0; }
+
+.faq-item {
+  border-bottom: 1px solid var(--slate-200); padding: 20px 0;
+}
+
+.faq-q {
+  font-weight: 700; font-size: 1.05rem; cursor: pointer;
+  display: flex; justify-content: space-between; align-items: center;
+  background: none; border: none; width: 100%; text-align: left;
+  font-family: inherit; color: var(--slate-800);
+}
+.faq-q::after { content: '+'; font-size: 1.4rem; color: var(--sky-500); transition: transform 0.2s; }
+.faq-q.open::after { transform: rotate(45deg); }
+
+.faq-a {
+  max-height: 0; overflow: hidden; transition: max-height 0.3s ease, padding 0.3s;
+  color: var(--slate-500); font-size: 0.95rem; line-height: 1.7;
+}
+.faq-a.open { max-height: 200px; padding-top: 12px; }
