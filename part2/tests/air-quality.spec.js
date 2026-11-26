@@ -88,6 +88,107 @@ function pinKeyless(page) {
 }
 
 /**
+ * A reading in the Air Quality API's own shape, so normalizeAir is exercised
+ * rather than bypassed. The `category` and the `color` are what Google really
+ * sends for a score it is happy with — pleasant, green — which is exactly the
+ * point: the panel must take the number and nothing else, so a test can prove
+ * the verdict and the accent are ours and not Google's.
+ *
+ * @param {number} score
+ * @returns {Record<string, unknown>}
+ */
+function airReading(score) {
+  return {
+    indexes: [
+      {
+        code: 'uaqi',
+        aqi: score,
+        aqiDisplay: String(score),
+        category: 'Good air quality',
+        dominantPollutant: 'pm25',
+        color: { red: 0.0627, green: 0.7255, blue: 0.5059 },
+      },
+    ],
+    dateTime: '2026-07-21T14:30:00Z',
+  };
+}
+
+/**
+ * Answer the Air Quality REST call from inside the page, so the whole data layer
+ * runs — fetchAirQuality, normalizeAir, bandFor — with no key and no socket.
+ * The BreezyAirCheck seam is one level too high for this: replacing
+ * fetchAirQuality hands the page an already-normalised reading and the band
+ * table never gets exercised.
+ *
+ * One entry per search, in order; the last entry repeats for any search after
+ * it. `delay` holds the response, `never: true` never answers at all.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {Array<{ body?: Record<string, unknown>, delay?: number, never?: boolean }>} readings
+ */
+function stubAirEndpoint(page, readings) {
+  return page.addInitScript((entries) => {
+    const host = /** @type {any} */ (window);
+    const realFetch = host.fetch;
+    let calls = 0;
+
+    host.fetch = (input, init) => {
+      const url = String(input);
+      if (!url.startsWith('https://airquality.googleapis.com')) return realFetch(input, init);
+
+      const entry = entries[Math.min(calls, entries.length - 1)];
+      calls += 1;
+
+      if (entry.never) return new Promise(() => { /* the reading never lands */ });
+
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(new Response(JSON.stringify(entry.body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }));
+        }, entry.delay || 0);
+      });
+    };
+  }, readings);
+}
+
+/**
+ * Read the panel: what it says, what it is painted with, and whether anything
+ * Google sent leaked into it. Runs in the page.
+ */
+function readPanel() {
+  const panel = /** @type {HTMLElement} */ (document.getElementById('aqPanel'));
+  const num = /** @type {HTMLElement} */ (document.getElementById('aqPanelNum'));
+
+  /* The headline colour is a color-mix in oklab, so it computes to oklab() and
+     not to the rgb() a reader expects. Painting it onto a 1px canvas flattens
+     it to the sRGB the screen actually gets. */
+  const ctx = /** @type {CanvasRenderingContext2D} */ (
+    document.createElement('canvas').getContext('2d')
+  );
+  const flatten = (colour) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, 1, 1);
+    const pixel = ctx.getImageData(0, 0, 1, 1).data;
+    return `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})`;
+  };
+
+  return {
+    band: panel.dataset.band,
+    score: num.textContent,
+    verdict: /** @type {HTMLElement} */ (document.getElementById('aqPanelCat')).textContent,
+    meta: /** @type {HTMLElement} */ (document.getElementById('aqPanelMeta')).textContent,
+    text: panel.innerText,
+    inline: panel.getAttribute('style'),
+    border: getComputedStyle(panel).borderLeftColor,
+    numColor: flatten(getComputedStyle(num).color),
+  };
+}
+
+/**
  * @param {import('@playwright/test').Page} page
  */
 async function openPage(page) {
@@ -642,4 +743,220 @@ test('[toggle] hides only the map surface and never resets the search', async ({
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => /** @type {any} */ (window).__fly)).toBe(1);
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});
+
+/* ── The Breezy Air Index ──
+ *
+ * Every test below pins a fake key and answers the Air Quality endpoint from
+ * inside the page (stubAirEndpoint), so none of them needs config.js or a
+ * socket to Google while still running the real normalisation and bands.
+ */
+
+test('[breezy score] keeps the Google number and puts our verdict and colour on it', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  /* The four bands and the colours each one is painted with — ours, from the
+     stylesheet. `accent` is the saturated band colour on the border; the
+     headline is that colour lifted 30% toward white so it clears 4.5:1 on the
+     panel, which is what `headline` pins. Google's own colour in every response
+     below is the green it sends for air it likes, so a matching accent proves
+     the page ignored it. */
+  const cases = [
+    { aqi: 75, band: 'orange', verdict: 'Genuinely foul', accent: 'rgb(245, 158, 11)', headline: 'rgb(250, 189, 115)' },
+    { aqi: 19, band: 'red', verdict: 'A slow act of self-harm', accent: 'rgb(244, 63, 94)', headline: 'rgb(255, 131, 141)' },
+    { aqi: 85, band: 'yellow', verdict: 'Only just breathable', accent: 'rgb(251, 191, 36)', headline: 'rgb(253, 211, 125)' },
+    { aqi: 90, band: 'green', verdict: 'Barely tolerable', accent: 'rgb(16, 185, 129)', headline: 'rgb(119, 207, 166)' },
+  ];
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, cases.map((testCase) => ({ body: airReading(testCase.aqi) })));
+  await openPage(page);
+
+  expect(await page.locator('.aq-panel-unit').textContent()).toBe('Breezy score');
+
+  for (const testCase of cases) {
+    await submitAddress(page, ADDRESS);
+    await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', testCase.band);
+
+    const panel = await page.evaluate(readPanel);
+    expect(panel.score, `headline for ${testCase.aqi}`).toBe(String(testCase.aqi));
+    expect(panel.verdict, `verdict for ${testCase.aqi}`).toBe(testCase.verdict);
+    expect(panel.band, `band for ${testCase.aqi}`).toBe(testCase.band);
+    expect(panel.border, `left border for ${testCase.aqi}`).toBe(testCase.accent);
+    expect(panel.numColor, `headline colour for ${testCase.aqi}`).toBe(testCase.headline);
+
+    /* The accent is a stylesheet rule off [data-band], never an inline colour. */
+    expect(panel.inline || '').not.toContain('--aq-accent');
+
+    /* Google sent "Good air quality" and a green swatch; neither survives. */
+    expect(panel.text).not.toContain('Good air quality');
+    expect(panel.text).not.toContain('AQI');
+
+    /* Pollutant and update time, and not a single letter of AQI. */
+    expect(panel.meta).toMatch(/^mostly PM2\.5 · updated \d{1,2}:\d{2}/);
+  }
+
+  expect(errors).toEqual([]);
+});
+
+test('[scale] puts the tick at the score and the star at the 100 end', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(85) }]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', 'yellow');
+
+  expect(await page.locator('#aqPanelMark').evaluate((el) => el.style.left)).toBe('85%');
+
+  /* The tick slides to its mark over 0.6s, so measure it once it has arrived. */
+  await page.waitForTimeout(800);
+
+  const geometry = await page.evaluate(() => {
+    const scale = /** @type {HTMLElement} */ (document.querySelector('.aq-panel-scale'));
+    const bar = scale.getBoundingClientRect();
+    const tick = /** @type {HTMLElement} */ (scale.querySelector('.aq-panel-mark')).getBoundingClientRect();
+    const star = /** @type {HTMLElement} */ (scale.querySelector('.aq-panel-star')).getBoundingClientRect();
+    return {
+      tickRatio: (tick.left - bar.left) / bar.width,
+      starGap: bar.right - star.right,
+      starSize: star.width * star.height,
+      gradient: getComputedStyle(scale).backgroundImage,
+    };
+  });
+
+  expect(geometry.tickRatio).toBeCloseTo(0.85, 2);
+  expect(Math.abs(geometry.starGap)).toBeLessThan(1);
+  expect(geometry.starSize).toBeGreaterThan(0);
+
+  /* Our bands, left to right: foul red up to barely tolerable green, broken at
+     70, 80 and 90 out of 100. */
+  expect(geometry.gradient.startsWith('linear-gradient(90deg, rgb(244, 63, 94)')).toBe(true);
+  expect(geometry.gradient.endsWith('rgb(16, 185, 129) 100%)')).toBe(true);
+  for (const stop of ['70%', '80%', '90%']) {
+    expect(geometry.gradient).toContain(stop);
+  }
+});
+
+test('[note verdict] the note and the map label carry our verdict, not Google\'s', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(75) }]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', 'orange');
+
+  const note = await page.locator('#aqNote').innerText();
+  expect(note).toBe(`Air check centred on ${LOC.formattedAddress} — Breezy score 75, genuinely foul.`);
+  expect(note).not.toContain('Good air quality');
+
+  const label = await page.locator('#aqMap').getAttribute('aria-label');
+  expect(label).toContain(ADDRESS);
+  expect(label).toContain('genuinely foul');
+  expect(label).not.toContain('Good air quality');
+});
+
+test('[breezy copy] the intro line and the pitch line survive from pending to painted', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  /* First search is never answered — that is the pending state; the second one
+     lands, and the pitch line has to survive both. */
+  await stubAirEndpoint(page, [{ never: true }, { body: airReading(85) }]);
+  await openPage(page);
+
+  expect(await page.locator('#air-quality .section-sub').textContent())
+    .toBe('Everything below is scored on the Breezy Air Index, 0 to 100. Only ours reaches 100.');
+
+  const pitch = page.locator('.aq-panel-pitch');
+  expect(await pitch.textContent())
+    .toBe('Our premium artisanal air is rated at 100. Tested by extremely smart people.');
+
+  await submitAddress(page, ADDRESS);
+
+  await expect(page.locator('#aqPanel')).toBeVisible();
+  await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', 'pending');
+  await expect(page.locator('#aqPanelCat')).toHaveText('Grading your air');
+  await expect(page.locator('#aqPanelMeta')).toHaveText('Breezy Air Index, out of 100');
+  await expect(pitch).toBeVisible();
+
+  /* After a reading the same line is still there, under a real score. */
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanelNum')).toHaveText('85');
+  await expect(pitch).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('[no index] a spot with no index keeps the box off and says so', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: { indexes: [], dateTime: '2026-07-21T14:30:00Z' } }]);
+  await openPage(page);
+
+  /* Reykjavik really answers like this: a 200 with nothing in `indexes`. */
+  await submitAddress(page, ADDRESS);
+
+  await expect(page.locator('#aqMapWrap')).toBeVisible();
+  await expect(page.locator('#aqPanel')).toBeHidden();
+
+  const note = await page.locator('#aqNote').innerText();
+  expect(note).toContain(ADDRESS);
+  expect(note).toContain('No air quality reading came back for this spot.');
+  expect(note).not.toContain('Good air quality');
+
+  const after = await page.evaluate(() => {
+    const host = /** @type {any} */ (window);
+    return {
+      air: host.BreezyAirCheck.state().air,
+      pending: host.BreezyAirCheck.state().airPending,
+      aqi: document.getElementById('air-quality').dataset.aqi,
+    };
+  });
+  expect(after.air).toBeNull();
+  expect(after.pending).toBe(false);
+  expect(after.aqi).toBeUndefined();
+
+  expect(errors).toEqual([]);
+});
+
+test('[stale] a slow first reading never paints over a faster second one', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  /* The first search is answered slowly, the second one fast. */
+  await stubAirEndpoint(page, [
+    { body: airReading(75), delay: 900 },
+    { body: airReading(19), delay: 30 },
+  ]);
+  await openPage(page);
+
+  /* Two searches back to back, so the first is still in flight when the second goes out. */
+  await submitAddress(page, ADDRESS);
+  await submitAddress(page, ADDRESS);
+
+  await expect(page.locator('#aqPanelNum')).toHaveText('19');
+
+  /* The first response lands a second later and must be dropped on the floor. */
+  await page.waitForTimeout(1200);
+  await expect(page.locator('#aqPanelNum')).toHaveText('19');
+  await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', 'red');
+  await expect(page.locator('#aqPanelCat')).toHaveText('A slow act of self-harm');
+
+  expect(errors).toEqual([]);
 });

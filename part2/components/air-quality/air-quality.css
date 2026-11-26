@@ -165,13 +165,6 @@
   }
 }
 
-/* ── PROTOTYPE 2: dark transparent box laid over the map ──
- *
- * Sits in .aq-mapwrap above the map canvas, so it stays put while the camera
- * flies. Corners are square on purpose: it reads as an instrument readout and
- * not as another card from this page. --aq-accent is set inline on the box from
- * the colour Google returns.
- */
 .aq-panel {
   position: absolute;
   left: 14px;
@@ -182,7 +175,7 @@
   gap: 16px;
   width: min(340px, calc(100% - 28px));
   padding: 14px 18px;
-  background: rgb(15 23 42 / 76%);
+  background: rgb(15 23 42 / 88%);
   border: 1px solid rgb(255 255 255 / 12%);
   border-left: 4px solid var(--aq-accent, var(--sky-400));
   border-radius: 0;
@@ -206,17 +199,36 @@
   border-right: 1px solid rgb(255 255 255 / 18%);
 }
 
+
 .aq-panel-num {
   font-size: 2.1rem;
   font-weight: 700;
   line-height: 1;
   letter-spacing: -1px;
-  color: var(--aq-accent, #fff);
+  color: color-mix(in oklab, var(--aq-accent, #fff) 70%, #fff);
   font-variant-numeric: tabular-nums;
 }
 
-.aq-panel[data-level="pending"] .aq-panel-num {
-  color: rgb(255 255 255 / 45%);
+
+.aq-panel[data-band="green"] {
+  --aq-accent: var(--emerald-500);
+}
+
+.aq-panel[data-band="yellow"] {
+  --aq-accent: var(--amber-400);
+}
+
+.aq-panel[data-band="orange"] {
+  --aq-accent: var(--amber-500);
+}
+
+.aq-panel[data-band="red"] {
+  --aq-accent: var(--rose-500);
+}
+
+
+.aq-panel[data-band="pending"] {
+  --aq-accent: var(--slate-400);
 }
 
 .aq-panel-unit {
@@ -225,7 +237,7 @@
   font-weight: 700;
   letter-spacing: 1.1px;
   text-transform: uppercase;
-  color: rgb(255 255 255 / 55%);
+  color: rgb(255 255 255 / 75%);
 }
 
 .aq-panel-body {
@@ -243,17 +255,18 @@
 .aq-panel-meta {
   margin-top: 2px;
   font-size: 0.72rem;
-  color: rgb(255 255 255 / 62%);
+  color: rgb(255 255 255 / 75%);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+
 .aq-panel-scale {
   position: relative;
   height: 6px;
   margin-top: 11px;
-  background: linear-gradient(90deg, var(--emerald-500) 0 16.6%, var(--amber-400) 16.6% 33.3%, var(--amber-500) 33.3% 50%, var(--rose-500) 50% 66.6%, var(--violet-500) 66.6% 83.3%, var(--slate-400) 83.3% 100%);
+  background: linear-gradient(90deg, var(--rose-500) 0 70%, var(--amber-500) 70% 80%, var(--amber-400) 80% 90%, var(--emerald-500) 90% 100%);
 }
 
 .aq-panel-mark {
@@ -265,4 +278,25 @@
   background: #fff;
   box-shadow: 0 0 0 1px rgb(15 23 42 / 60%);
   transition: left 0.6s ease;
+}
+
+/* The 100 end of the scale, where our own air sits and nobody else's. */
+.aq-panel-star {
+  position: absolute;
+  top: -10px;
+  right: 0;
+  font-size: 9px;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 3px rgb(15 23 42 / 85%);
+}
+
+/* The one line in the box that is not a measurement. */
+.aq-panel-pitch {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(255 255 255 / 18%);
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: rgb(255 255 255 / 78%);
 }

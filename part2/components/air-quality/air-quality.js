@@ -32,25 +32,18 @@ const NOTE_KEY = 'Google refused the request, which is a key problem and not a b
 
 const GEO_REFUSALS = ['REQUEST_DENIED', 'INVALID_REQUEST', 'OVER_QUERY_LIMIT', 'UNKNOWN_ERROR'];
 
-/*
- * PROTOTYPE 2 — the reading is a dark translucent box laid over the map.
- *
- * The Air Quality REST endpoint takes the same key as the Maps JS API and is
- * called straight from the page. Its payload is flat: `location.latitude` and
- * `location.longitude`, not the `location.latLng` wrapper the docs snippet
- * shows. `extraComputation` is rejected by this deployment, so the reading is
- * the universal AQI plus its dominant pollutant and Google's own colour.
- */
+
 const AQ_ENDPOINT = 'https://airquality.googleapis.com/v1/currentConditions:lookup';
-const AQ_SCALE_MAX = 300;
-const AQ_LEVELS = [
-  { max: 50, key: 'good', label: 'Good', color: 'var(--emerald-500)' },
-  { max: 100, key: 'moderate', label: 'Moderate', color: 'var(--amber-400)' },
-  { max: 150, key: 'sensitive', label: 'Unhealthy for sensitive groups', color: 'var(--amber-500)' },
-  { max: 200, key: 'unhealthy', label: 'Unhealthy', color: 'var(--rose-500)' },
-  { max: 300, key: 'very-unhealthy', label: 'Very unhealthy', color: 'var(--violet-500)' },
-  { max: Infinity, key: 'hazardous', label: 'Hazardous', color: 'var(--slate-800)' },
+const AQ_BANDS = [
+  { min: 90, key: 'green', verdict: 'Barely tolerable' },
+  { min: 80, key: 'yellow', verdict: 'Only just breathable' },
+  { min: 70, key: 'orange', verdict: 'Genuinely foul' },
+  { min: 0, key: 'red', verdict: 'A slow act of self-harm' },
 ];
+const AQ_PENDING_VERDICT = 'Grading your air';
+const AQ_PENDING_META = 'Breezy Air Index, out of 100';
+/* The line when Google sent a number and nothing else. */
+const AQ_BARE_META = 'The number, and nothing else';
 const AQ_POLLUTANTS = {
   pm25: 'PM2.5',
   pm10: 'PM10',
@@ -327,16 +320,10 @@ function flyTo(target, sink) {
 
 /* ── Air quality reading ── */
 
-function levelFor(aqi) {
-  return AQ_LEVELS.find((level) => aqi <= level.max) || AQ_LEVELS[AQ_LEVELS.length - 1];
-}
-
-/* Google sends the colour as 0..1 floats; the page wants a CSS colour string. */
-function cssColor(rgb, fallback) {
-  if (!rgb) return fallback;
-  const parts = [rgb.red, rgb.green, rgb.blue];
-  if (parts.some((n) => typeof n !== 'number')) return fallback;
-  return `rgb(${parts.map((n) => Math.round(n * 255)).join(' ')})`;
+/* Bands run best to worst, so the first one whose floor the score clears wins.
+   Anything below 0 lands in the worst band rather than in no band at all. */
+function bandFor(score) {
+  return AQ_BANDS.find((band) => score >= band.min) || AQ_BANDS[AQ_BANDS.length - 1];
 }
 
 function normalizeAir(json) {
@@ -344,14 +331,12 @@ function normalizeAir(json) {
   const index = indexes.find((item) => item && item.code === 'uaqi') || indexes[0];
   if (!index || typeof index.aqi !== 'number') return null;
 
-  const level = levelFor(index.aqi);
+  const band = bandFor(index.aqi);
   return {
     aqi: index.aqi,
-    display: index.aqiDisplay || String(index.aqi),
-    category: index.category || level.label,
-    level: level.key,
-    levelLabel: level.label,
-    color: cssColor(index.color, level.color),
+    display: String(index.aqi),
+    band: band.key,
+    verdict: band.verdict,
     pollutant: AQ_POLLUTANTS[index.dominantPollutant] || '',
     time: json.dateTime || '',
   };
@@ -383,17 +368,21 @@ function timeLabel(iso) {
   return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+/* Pollutant and update time, either of which Google may leave out. With neither
+   there is nothing to report, so the line says so instead of reusing the
+   pending copy. Never the word AQI: the number on screen is a Breezy score and
+   nothing else. */
 function airMeta(data) {
   const bits = [];
   if (data.pollutant) bits.push(`mostly ${data.pollutant}`);
   const when = timeLabel(data.time);
   if (when) bits.push(`updated ${when}`);
-  return bits.join(' · ') || 'Google Air Quality';
+  return bits.join(' · ') || AQ_BARE_META;
 }
 
+/* The line shared by #aqNote and the map's aria-label. */
 function airSummary(data) {
-  if (!data.pollutant) return `US AQI ${data.display}, ${data.category}`;
-  return `US AQI ${data.display}, ${data.category}, mostly ${data.pollutant}`;
+  return `Breezy score ${data.display}, ${data.verdict.toLowerCase()}`;
 }
 
 /* The box only shows while there is something to say and the map is showing. */
@@ -403,11 +392,10 @@ function syncPanel() {
 
 function paintAirPending() {
   panelWanted = true;
-  aqPanel.dataset.level = 'pending';
-  aqPanel.style.removeProperty('--aq-accent');
+  aqPanel.dataset.band = 'pending';
   aqPanelNum.textContent = '···';
-  aqPanelCat.textContent = 'Checking the air';
-  aqPanelMeta.textContent = 'Google Air Quality';
+  aqPanelCat.textContent = AQ_PENDING_VERDICT;
+  aqPanelMeta.textContent = AQ_PENDING_META;
   aqPanelMark.style.left = '0%';
   syncPanel();
 }
@@ -423,15 +411,18 @@ function paintAir(data) {
   }
 
   aqSection.dataset.aqi = String(data.aqi);
-  aqSection.dataset.aqiLevel = data.level;
+  aqSection.dataset.aqiBand = data.band;
 
+  /* The accent is driven by [data-band="..."] in the stylesheet, never by an
+     inline colour: the score is already a 0-100 scale, so the tick is the
+     score as a percentage and nothing else — held inside the bar, because the
+     star sits at the 100 end and a 140 would park the tick on top of it. */
   panelWanted = true;
-  aqPanel.dataset.level = data.level;
-  aqPanel.style.setProperty('--aq-accent', data.color);
+  aqPanel.dataset.band = data.band;
   aqPanelNum.textContent = data.display;
-  aqPanelCat.textContent = data.category;
+  aqPanelCat.textContent = data.verdict;
   aqPanelMeta.textContent = airMeta(data);
-  aqPanelMark.style.left = `${Math.min(data.aqi / AQ_SCALE_MAX, 1) * 100}%`;
+  aqPanelMark.style.left = `${Math.min(Math.max(data.aqi, 0), 100)}%`;
   syncPanel();
 
   if (airPlace) {
@@ -444,7 +435,7 @@ function requestAir(where) {
   const id = ++airId;
   airData = null;
   delete aqSection.dataset.aqi;
-  delete aqSection.dataset.aqiLevel;
+  delete aqSection.dataset.aqiBand;
 
   if (!hasKey()) {
     airPending = false;
