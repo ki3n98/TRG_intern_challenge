@@ -42,7 +42,6 @@ const AQ_BANDS = [
 ];
 const AQ_PENDING_VERDICT = 'Grading your air';
 const AQ_PENDING_META = 'Breezy Air Index, out of 100';
-/* The line when Google sent a number and nothing else. */
 const AQ_BARE_META = 'The number, and nothing else';
 const AQ_POLLUTANTS = {
   pm25: 'PM2.5',
@@ -319,8 +318,8 @@ function flyTo(target, sink) {
 
 /* ── Air quality reading ── */
 
-/* Bands run best to worst, so the first one whose floor the score clears wins.
-   Anything below 0 lands in the worst band rather than in no band at all. */
+/* Bands run best to worst, so the first floor the score clears wins; anything
+   below 0 still lands in a band. */
 function bandFor(score) {
   return AQ_BANDS.find((band) => score >= band.min) || AQ_BANDS[AQ_BANDS.length - 1];
 }
@@ -367,10 +366,6 @@ function timeLabel(iso) {
   return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-/* Pollutant and update time, either of which Google may leave out. With neither
-   there is nothing to report, so the line says so instead of reusing the
-   pending copy. Never the word AQI: the number on screen is a Breezy score and
-   nothing else. */
 function airMeta(data) {
   const bits = [];
   if (data.pollutant) bits.push(`mostly ${data.pollutant}`);
@@ -379,12 +374,10 @@ function airMeta(data) {
   return bits.join(' · ') || AQ_BARE_META;
 }
 
-/* The line shared by #aqNote and the map's aria-label. */
 function airSummary(data) {
   return `Breezy score ${data.display}, ${data.verdict.toLowerCase()}`;
 }
 
-/* The box only shows while there is something to say and the map is showing. */
 function syncPanel() {
   aqPanel.hidden = !panelWanted || aqMapWrap.classList.contains('is-collapsed');
 }
@@ -399,8 +392,6 @@ function paintAirPending() {
   syncPanel();
 }
 
-/* Paints the box. `null` means there is no reading, so the box steps aside and
-   the map is left on its own. */
 function paintAir(data) {
   if (!data) {
     panelWanted = false;
@@ -412,10 +403,7 @@ function paintAir(data) {
   aqSection.dataset.aqi = String(data.aqi);
   aqSection.dataset.aqiBand = data.band;
 
-  /* The accent is driven by [data-band="..."] in the stylesheet, never by an
-     inline colour: the score is already a 0-100 scale, so the tick is the
-     score as a percentage and nothing else — held inside the bar, because the
-     star sits at the 100 end and a 140 would park the tick on top of it. */
+  /* The tick is the score as a percentage, clamped so it cannot pass the star. */
   panelWanted = true;
   aqPanel.dataset.band = data.band;
   aqPanelNum.textContent = data.display;

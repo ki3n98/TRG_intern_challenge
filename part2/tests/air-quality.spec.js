@@ -788,7 +788,6 @@ test('[breezy score] keeps the Google number and puts our verdict and colour on 
     expect(panel.text).not.toContain('Good air quality');
     expect(panel.text).not.toContain('AQI');
 
-    /* Pollutant and update time, and not a single letter of AQI. */
     expect(panel.meta).toMatch(/^mostly PM2\.5 · updated \d{1,2}:\d{2}/);
   }
 
@@ -881,7 +880,6 @@ test('[breezy copy] the intro line and the pitch line survive from pending to pa
   await expect(page.locator('#aqPanelMeta')).toHaveText('Breezy Air Index, out of 100');
   await expect(pitch).toBeVisible();
 
-  /* After a reading the same line is still there, under a real score. */
   await submitAddress(page, ADDRESS);
   await expect(page.locator('#aqPanelNum')).toHaveText('85');
   await expect(pitch).toBeVisible();
