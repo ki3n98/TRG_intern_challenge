@@ -160,7 +160,7 @@ test.describe('live Google Maps', () => {
       .poll(async () => (await page.evaluate(readMap)).tiles, { timeout: 30000, message: 'no map tiles appeared' })
       .toBeGreaterThanOrEqual(4);
 
-    await expect(page.locator('#aqCoords')).toHaveText(`${geocode.lat.toFixed(6)}, ${geocode.lng.toFixed(6)}`);
+    await expect(page.locator('#air-quality')).toHaveAttribute('data-lat', geocode.lat.toFixed(6));
     expect(await page.locator('#aqMap').getAttribute('aria-label')).toContain('London');
     expect(errors).toEqual([]);
   });

@@ -224,11 +224,9 @@ async function submitAddress(page, address) {
 
 /**
  * Everything the hide/show toggle must leave alone: what was typed, what was
- * resolved, where the input sits and where the card starts.
- *
- * Collapsing the map reflows #aqCoords upward because the map's own space is
- * reclaimed — that reflow is intended, so its position is deliberately not read
- * here; only its text is, and the text must survive.
+ * resolved, where the input sits and where the card starts. Collapsing the map
+ * reclaims the map's own space, so anything below it legitimately reflows — only
+ * the input and the card are pinned, so only their positions are read here.
  */
 function readSearchState() {
   const host = /** @type {any} */ (window);
@@ -237,7 +235,6 @@ function readSearchState() {
     value: /** @type {HTMLInputElement} */ (document.getElementById('aqAddressInput')).value,
     lat: section.dataset.lat,
     lng: section.dataset.lng,
-    coords: document.getElementById('aqCoords').textContent,
     inputTop: Math.round(document.getElementById('aqAddressInput').getBoundingClientRect().top),
     cardTop: Math.round(document.querySelector('.aq-card').getBoundingClientRect().top),
     saved: host.BreezyAirCheck.state().saved,
@@ -443,7 +440,6 @@ test('[resolved] the coordinate is mirrored to the DOM and never persisted', asy
   await submitAddress(page, ADDRESS);
 
   await expect(page.locator('#aqMapWrap')).toBeVisible();
-  await expect(page.locator('#aqCoords')).toBeVisible();
 
   const stored = await page.evaluate(() => {
     const host = /** @type {any} */ (window);
@@ -451,7 +447,6 @@ test('[resolved] the coordinate is mirrored to the DOM and never persisted', asy
     return {
       lat: section.dataset.lat,
       lng: section.dataset.lng,
-      coords: document.getElementById('aqCoords').textContent,
       label: document.getElementById('aqMap').getAttribute('aria-label'),
       saved: host.BreezyAirCheck.state().saved,
     };
@@ -459,8 +454,6 @@ test('[resolved] the coordinate is mirrored to the DOM and never persisted', asy
 
   expect(stored.lat).toBe('51.520924');
   expect(stored.lng).toBe('-0.140354');
-  expect(stored.coords).toMatch(/^-?\d+\.\d{6}, -?\d+\.\d{6}$/);
-  expect(stored.coords).toBe('51.520924, -0.140354');
   expect(stored.label).toContain(ADDRESS);
   expect(stored.saved).toMatchObject({ lat: LOC.lat, lng: LOC.lng });
 
@@ -657,7 +650,7 @@ test('[suggestions] debounce, arrow keys, Escape and selection', async ({ page }
   await expect(input).toHaveValue('1 inve Street, London, UK');
   await expect(list).toBeHidden();
   await expect(page.locator('#aqMapWrap')).toBeVisible();
-  await expect(page.locator('#aqCoords')).toHaveText('51.520924, -0.140354');
+  await expect(page.locator('#air-quality')).toHaveAttribute('data-lat', '51.520924');
 
   /* Clicking an option fills the input and runs the check too. */
   await input.fill('1 inv');
@@ -693,7 +686,7 @@ test('[suggestions] a failing fetcher never blocks manual entry', async ({ page 
   await page.waitForTimeout(600);
   await checkAir(page);
   await expect(page.locator('#aqMapWrap')).toBeVisible();
-  await expect(page.locator('#aqCoords')).toHaveText('39.740000, -104.990000');
+  await expect(page.locator('#air-quality')).toHaveAttribute('data-lat', '39.740000');
   expect(errors).toEqual([]);
 });
 

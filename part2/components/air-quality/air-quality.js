@@ -77,7 +77,6 @@ const aqMapWrap = document.getElementById('aqMapWrap');
 const aqMap = document.getElementById('aqMap');
 const aqToggle = document.getElementById('aqToggle');
 const aqNote = document.getElementById('aqNote');
-const aqCoords = document.getElementById('aqCoords');
 const aqPanel = document.getElementById('aqPanel');
 const aqPanelNum = document.getElementById('aqPanelNum');
 const aqPanelCat = document.getElementById('aqPanelCat');
@@ -506,8 +505,6 @@ function revealAndFly(loc) {
 
   aqSection.dataset.lat = lat;
   aqSection.dataset.lng = lng;
-  aqCoords.hidden = false;
-  aqCoords.textContent = `${lat}, ${lng}`;
   aqMap.setAttribute('aria-label', `Map of ${formatted}`);
   aqNote.textContent = `Air check centred on ${formatted}.`;
 

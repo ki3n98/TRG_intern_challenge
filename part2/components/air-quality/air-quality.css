@@ -139,11 +139,6 @@
   color: var(--slate-500);
   margin-top: 14px;
 }
-.aq-coords {
-  font-size: 0.75rem;
-  color: var(--slate-500);
-  margin-top: 6px;
-}
 
 @media (width <= 768px) {
   .aq-card {
