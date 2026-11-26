@@ -1,9 +1,18 @@
 /* ── TOAST ── */
 .toast {
-  position: fixed; bottom: 24px; right: 24px; z-index: 200;
-  background: var(--slate-900); color: #fff; padding: 16px 24px;
-  border-radius: var(--radius); box-shadow: var(--shadow-xl);
-  font-size: 0.9rem; transform: translateY(120%);
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 200;
+  background: var(--slate-900);
+  color: #fff;
+  padding: 16px 24px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-xl);
+  font-size: 0.9rem;
+  transform: translateY(120%);
   transition: transform 0.35s cubic-bezier(0.4,0,0.2,1);
 }
-.toast.show { transform: translateY(0); }
+.toast.show {
+  transform: translateY(0);
+}

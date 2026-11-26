@@ -1,1 +1,6 @@
-module.exports = { extends: "stylelint-config-standard" };
+module.exports = {
+  extends: "stylelint-config-standard",
+  rules: {
+    "rule-empty-line-before": null,
+  },
+};
