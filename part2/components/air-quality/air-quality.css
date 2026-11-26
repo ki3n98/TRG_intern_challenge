@@ -2,9 +2,12 @@
 .air-quality { background: #fff; }
 
 .aq-card {
-  border: 1.5px solid var(--slate-200); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg); background: #fff;
-  padding: 40px 36px; margin-top: 56px; text-align: left;
+  border: 1.5px solid var(--slate-200); 
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg); 
+  background: #fff;
+  padding: 40px 36px;
+  text-align: left;
 }
 
 .aq-form { position: relative; }
