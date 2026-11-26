@@ -14,6 +14,10 @@ const ADDRESS = '1 Inverness Terrace, London';
 const LOC = { lat: 51.520924, lng: -0.140354, formattedAddress: `${ADDRESS}, UK` };
 const DENVER = { lat: 39.7392, lng: -104.9903 };
 
+/* Mirrors WORLD_ZOOM in components/air-quality/air-quality.js: the flight never
+   dips below this zoom, it starts here and climbs to TARGET_ZOOM from here. */
+const WORLD_ZOOM = 4;
+
 /* A key-shaped string with no value behind it. It only has to make hasKey() true
    in the page; nothing is ever sent with it, and it is not a credential. */
 const FAKE_KEY = 'test-key-not-a-real-key';
@@ -371,7 +375,7 @@ test('[resolved] the coordinate is mirrored to the DOM and never persisted', asy
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
-test('[fly-to] zooms out to world level, then climbs to the address', async ({ page }) => {
+test('[fly-to] glides to the address at world zoom, then climbs in', async ({ page }) => {
   await openPage(page);
 
   /** @type {{ center: { lat: number; lng: number }, zoom: number }[]} */
@@ -401,7 +405,11 @@ test('[fly-to] zooms out to world level, then climbs to the address', async ({ p
   calls = await page.evaluate(() => /** @type {any} */ (window).__calls);
 
   expect(calls.length).toBeGreaterThanOrEqual(20);
-  expect(Math.min(...calls.map((call) => call.zoom))).toBeLessThanOrEqual(0.5);
+
+  const zooms = calls.map((call) => call.zoom);
+  expect(Math.min(...zooms)).toBe(WORLD_ZOOM);
+  expect(zooms.every((z, i) => i === 0 || z >= zooms[i - 1])).toBe(true);
+
   const last = calls[calls.length - 1];
   expect(last.zoom).toBe(15);
   expect(last.center.lat).toBeCloseTo(51.520924, 9);
