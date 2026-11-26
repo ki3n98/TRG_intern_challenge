@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Plain HTML/CSS/JS. No build step, no npm, no framework. The page must work when opened directly from disk (`file://`).
+Plain HTML/CSS/JS.
 
 ## Rules
 - Each page section has its own folder (`components/hero/`, `components/faq/`, …). Its CSS and JS go only in that folder.
@@ -13,6 +13,8 @@ Plain HTML/CSS/JS. No build step, no npm, no framework. The page must work when 
 - Load `base/base.css` first, then section stylesheets in page order.
 - When adding, renaming or removing a file, update its `<link>`/`<script>` tag in `index.html`.
 - Use the CSS variables in `:root` for colours, radii and shadows. Add a new variable rather than hard-coding a value.
+- `config.js` is an optional, gitignored local file that defines `window.BREEZY_CONFIG` (Google Maps key and mapId); `config.example.js` is the committed template for it. Never put a key in a tracked file.
+- `components/air-quality/` loads the Google Maps JS API lazily, only when an address is submitted, and must degrade gracefully with no key: the map stays hidden and a toast explains how to add `config.js`. Its live spec (`tests/air-quality-live.spec.js`) is opt-in twice over: it runs only with `LIVE_MAPS=1` in the environment *and* a `GOOGLE_MAP_KEY` in `.env` (the marker test also needs `GOOGLE_MAP_ID`), so a plain `npx playwright test` never calls the Maps APIs.
 
 ## Verify
 - `npx playwright test`: behaviour, screenshots and accessibility (axe). Must pass.

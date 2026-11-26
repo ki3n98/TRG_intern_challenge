@@ -1,0 +1,513 @@
+/* global showToast, google */
+/* exported handleAirCheck, toggleAirMap */
+
+/*
+ * The Google Maps JS API is loaded lazily, on the first submit, and only when a
+ * key exists in window.BREEZY_CONFIG (see config.example.js). Having no key is
+ * the normal state of this page: the section explains that instead of failing.
+ */
+
+const MAPS_BASE = 'https://maps.googleapis.com/maps/api/js';
+const START_CENTER = { lat: 20, lng: 0 };
+const START_ZOOM = 4;
+const WORLD_ZOOM = 0;
+const TARGET_ZOOM = 15;
+const ZOOM_OUT_MS = 900;
+const ZOOM_IN_MS = 1600;
+const MIN_CHARS = 4;
+const SUGGEST_MIN = 3;
+const DEBOUNCE_MS = 250;
+const MAX_SUGGESTIONS = 6;
+
+const MSG_SHORT = '⚠️ Type an address so we know whose air to check.';
+const MSG_NO_KEY = '🗺️ Add your Maps key to config.js to see the map.';
+const MSG_OFFLINE = '🌐 The map could not load right now — your address is still in the box.';
+const MSG_NOT_FOUND = '🤔 We could not find that address. Try adding a city or postcode.';
+const MSG_KEY = '🔑 Google refused the request — check the key and billing in config.js.';
+
+const NOTE_NO_KEY = 'The map is the one part that needs a Google Maps key: copy config.example.js to config.js and paste your key in. Everything else here works without one.';
+const NOTE_OFFLINE = 'The map could not load — check the connection or the key in config.js, then check your address again.';
+const NOTE_NOT_FOUND = 'That address did not land on the map. Add a city or postcode and check again.';
+const NOTE_KEY = 'Google refused the request, which is a key problem and not a bad address: check the key, the Map ID and the billing account behind config.js. Everything else here works without a key.';
+
+/*
+ * A geocoder refusal is not a bad address. ZERO_RESULTS means nothing matched
+ * what the user typed; the codes below mean Google refused to serve this key
+ * (wrong key, no billing, out of quota), which is whoever edited config.js to
+ * fix — so it must never be reported to the visitor as a typo.
+ */
+const GEO_REFUSALS = ['REQUEST_DENIED', 'INVALID_REQUEST', 'OVER_QUERY_LIMIT', 'UNKNOWN_ERROR'];
+
+let savedLocation = null;
+let map = null;
+let marker = null;
+let geocoder = null;
+let mapsState = 'idle';
+let mapsPromise = null;
+let rafId = null;
+let sessionToken = null;
+let requestId = 0;
+let debounceId = null;
+let activeIndex = -1;
+
+const aqSection = document.getElementById('air-quality');
+const aqInput = document.getElementById('aqAddressInput');
+const aqSuggestions = document.getElementById('aqSuggestions');
+const aqMapWrap = document.getElementById('aqMapWrap');
+const aqMap = document.getElementById('aqMap');
+const aqToggle = document.getElementById('aqToggle');
+const aqNote = document.getElementById('aqNote');
+const aqCoords = document.getElementById('aqCoords');
+
+/* ── Maps loading ── */
+
+function hasKey() {
+  return Boolean(window.BREEZY_CONFIG && window.BREEZY_CONFIG.mapsKey);
+}
+
+function mapsLoaded() {
+  return typeof google !== 'undefined' && Boolean(google.maps) && Boolean(google.maps.Map);
+}
+
+function loadMaps() {
+  if (mapsState === 'ready') return Promise.resolve();
+  if (mapsPromise) return mapsPromise;
+
+  if (!hasKey()) {
+    mapsState = 'failed';
+    return Promise.reject(new Error('no maps key'));
+  }
+
+  mapsState = 'loading';
+  mapsPromise = new Promise((resolve, reject) => {
+    window.__breezyMapsReady = () => {
+      mapsState = 'ready';
+      resolve();
+    };
+    const script = document.createElement('script');
+    script.src = `${MAPS_BASE}?key=${window.BREEZY_CONFIG.mapsKey}` +
+      '&v=weekly&libraries=geocoding,marker,places&callback=__breezyMapsReady';
+    script.async = true;
+    script.onerror = () => {
+      mapsState = 'failed';
+      mapsPromise = null;
+      reject(new Error('maps script failed to load'));
+    };
+    document.head.appendChild(script);
+  });
+  return mapsPromise;
+}
+
+/* ── The seams the rest of the section is built on ── */
+
+function resolveAddress(address) {
+  return loadMaps().then(() => new Promise((resolve, reject) => {
+    if (!geocoder) geocoder = new google.maps.Geocoder();
+    geocoder.geocode({ address }, (results, status) => {
+      const first = results && results[0];
+      if (status === 'OK' && first && first.geometry) {
+        const where = first.geometry.location;
+        resolve({
+          lat: where.lat(),
+          lng: where.lng(),
+          formattedAddress: first.formatted_address || address,
+        });
+      } else {
+        const failure = new Error(`geocoder returned ${status}`);
+        failure.status = status;
+        reject(failure);
+      }
+    });
+  }));
+}
+
+/**
+ * Which geocoder failures mean "the key was refused" rather than "no match".
+ * Reads the status the geocoder attached, falling back to the message so a
+ * stand-in that only reproduces the message is classified the same way.
+ *
+ * @param {any} error
+ * @returns {string} the refusal code, or '' when this is not a refusal
+ */
+function refusalCode(error) {
+  const detail = String((error && error.status) || (error && error.message) || error || '');
+  if (detail.includes('ZERO_RESULTS')) return '';
+  return GEO_REFUSALS.find((code) => detail.includes(code)) || '';
+}
+
+function suggestionText(item) {
+  const prediction = (item && item.placePrediction) || item || {};
+  const label = prediction.text;
+  if (!label) return '';
+  return typeof label === 'string' ? label : String(label.text || '');
+}
+
+function fetchSuggestions(input) {
+  const term = String(input || '').trim();
+  if (term.length < SUGGEST_MIN || !hasKey()) return Promise.resolve([]);
+
+  return loadMaps()
+    .then(() => google.maps.importLibrary('places'))
+    .then((places) => {
+      if (!places || !places.AutocompleteSuggestion) return null;
+      if (!sessionToken) sessionToken = new places.AutocompleteSessionToken();
+      return places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: term,
+        sessionToken,
+      });
+    })
+    .then((result) => {
+      const list = (result && result.suggestions) || [];
+      return list
+        .slice(0, MAX_SUGGESTIONS)
+        .map((item) => ({ text: suggestionText(item) }))
+        .filter((item) => item.text);
+    })
+    .catch(() => []);
+}
+
+/* ── Camera ── */
+
+function easeInOutCubic(t) {
+  const x = Math.min(Math.max(t, 0), 1);
+  return x < 0.5 ? 4 * x * x * x : 1 - ((-2 * x + 2) ** 3) / 2;
+}
+
+function lerp(from, to, k) {
+  return from + (to - from) * k;
+}
+
+function readLatLng(value) {
+  if (!value) return null;
+  if (typeof value.lat === 'function' && typeof value.lng === 'function') {
+    return { lat: value.lat(), lng: value.lng() };
+  }
+  if (typeof value.lat === 'number' && typeof value.lng === 'number') {
+    return { lat: value.lat, lng: value.lng };
+  }
+  return null;
+}
+
+function readCamera(view) {
+  const zoom = typeof view.getZoom === 'function' ? view.getZoom() : null;
+  const center = readLatLng(typeof view.getCenter === 'function' ? view.getCenter() : null);
+  return {
+    zoom: typeof zoom === 'number' ? zoom : START_ZOOM,
+    center: center || START_CENTER,
+  };
+}
+
+function moveCameraTo(view, center, zoom) {
+  if (typeof view.moveCamera === 'function') {
+    view.moveCamera({ center, zoom });
+    return;
+  }
+  if (typeof view.setZoom === 'function') view.setZoom(Math.round(zoom));
+  if (typeof view.setCenter === 'function') view.setCenter(center);
+}
+
+function stopFlight() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia) &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function flyTo(target, sink) {
+  const view = sink || map;
+  stopFlight();
+  if (!view || !target) return;
+
+  const from = readCamera(view);
+  const to = { lat: Number(target.lat), lng: Number(target.lng) };
+
+  if (prefersReducedMotion()) {
+    moveCameraTo(view, to, TARGET_ZOOM);
+    return;
+  }
+
+  const startedAt = performance.now();
+
+  const frame = () => {
+    rafId = null;
+    const elapsed = performance.now() - startedAt;
+
+    if (elapsed < ZOOM_OUT_MS) {
+      const k = easeInOutCubic(elapsed / ZOOM_OUT_MS);
+      moveCameraTo(view, from.center, lerp(from.zoom, WORLD_ZOOM, k));
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+
+    if (elapsed < ZOOM_OUT_MS + ZOOM_IN_MS) {
+      const k = easeInOutCubic((elapsed - ZOOM_OUT_MS) / ZOOM_IN_MS);
+      moveCameraTo(view, {
+        lat: lerp(from.center.lat, to.lat, k),
+        lng: lerp(from.center.lng, to.lng, k),
+      }, lerp(WORLD_ZOOM, TARGET_ZOOM, k));
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+
+    moveCameraTo(view, to, TARGET_ZOOM);
+  };
+
+  rafId = requestAnimationFrame(frame);
+}
+
+/* ── Map + marker ── */
+
+function ensureMap() {
+  if (map || !mapsLoaded()) return null;
+  try {
+    map = new google.maps.Map(aqMap, {
+      center: START_CENTER,
+      zoom: START_ZOOM,
+      disableDefaultUI: true,
+      gestureHandling: 'none',
+      isFractionalZoomEnabled: true,
+      mapId: (window.BREEZY_CONFIG && window.BREEZY_CONFIG.mapId) || google.maps.Map.DEMO_MAP_ID,
+      backgroundColor: '#f0f9ff',
+    });
+  } catch {
+    map = null;
+  }
+  return map;
+}
+
+function removeMarker() {
+  if (!marker) return;
+  marker.map = null;
+  marker = null;
+}
+
+function placeMarker(position) {
+  removeMarker();
+  if (!map) return;
+  google.maps.importLibrary('marker').then((lib) => {
+    const AdvancedMarkerElement = lib.AdvancedMarkerElement || google.maps.AdvancedMarkerElement;
+    if (!AdvancedMarkerElement) return;
+    marker = new AdvancedMarkerElement({ map, position });
+  }).catch(() => {});
+}
+
+function revealAndFly(loc) {
+  // The map needs a sized container, so the box is revealed before the map exists.
+  aqMapWrap.hidden = false;
+
+  const lat = Number(loc.lat).toFixed(6);
+  const lng = Number(loc.lng).toFixed(6);
+  const where = { lat: Number(lat), lng: Number(lng) };
+  const formatted = loc.formattedAddress || aqInput.value.trim();
+
+  savedLocation = { lat: where.lat, lng: where.lng, formattedAddress: formatted };
+
+  aqSection.dataset.lat = lat;
+  aqSection.dataset.lng = lng;
+  aqCoords.hidden = false;
+  aqCoords.textContent = `${lat}, ${lng}`;
+  aqMap.setAttribute('aria-label', `Map of ${formatted}`);
+  aqNote.textContent = `Air check centred on ${formatted}.`;
+
+  ensureMap();
+  placeMarker(where);
+  api.flyTo(where);
+}
+
+/* ── Suggestions ── */
+
+function suggestionItems() {
+  return Array.from(aqSuggestions.querySelectorAll('li'));
+}
+
+function closeSuggestions() {
+  aqSuggestions.hidden = true;
+  aqInput.setAttribute('aria-expanded', 'false');
+  aqInput.removeAttribute('aria-activedescendant');
+  activeIndex = -1;
+}
+
+/* A submit must also drop a suggestion lookup that is still waiting or in flight,
+   otherwise its response can pop the list open again over the fresh map. */
+function cancelSuggestions() {
+  if (debounceId !== null) {
+    clearTimeout(debounceId);
+    debounceId = null;
+  }
+  requestId += 1;
+  closeSuggestions();
+}
+
+function clearSuggestions() {
+  while (aqSuggestions.firstChild) aqSuggestions.removeChild(aqSuggestions.firstChild);
+}
+
+function setActive(index) {
+  const items = suggestionItems();
+  if (!items.length) return;
+  activeIndex = (index + items.length) % items.length;
+  items.forEach((item, i) => {
+    item.setAttribute('aria-selected', i === activeIndex ? 'true' : 'false');
+  });
+  aqInput.setAttribute('aria-activedescendant', items[activeIndex].id);
+}
+
+function renderSuggestions(items) {
+  clearSuggestions();
+  if (!items || !items.length) {
+    closeSuggestions();
+    return;
+  }
+
+  items.forEach((item, index) => {
+    const li = document.createElement('li');
+    li.id = `aqSuggestion-${index}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', 'false');
+    li.dataset.text = item.text;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = item.text;
+    button.addEventListener('click', () => chooseSuggestion(item.text));
+
+    li.appendChild(button);
+    aqSuggestions.appendChild(li);
+  });
+
+  aqSuggestions.hidden = false;
+  aqInput.setAttribute('aria-expanded', 'true');
+  activeIndex = -1;
+}
+
+function chooseSuggestion(text) {
+  aqInput.value = text || '';
+  sessionToken = null;
+  closeSuggestions();
+  handleAirCheck();
+}
+
+function queueSuggestions() {
+  const term = aqInput.value.trim();
+  requestId += 1;
+  if (debounceId !== null) clearTimeout(debounceId);
+
+  if (term.length < SUGGEST_MIN) {
+    closeSuggestions();
+    return;
+  }
+
+  const id = requestId;
+  debounceId = setTimeout(() => {
+    Promise.resolve(api.fetchSuggestions(term)).then((items) => {
+      if (id !== requestId) return;
+      renderSuggestions(items);
+    }).catch(() => {
+      if (id === requestId) closeSuggestions();
+    });
+  }, DEBOUNCE_MS);
+}
+
+/* ── Public behaviour ── */
+
+function handleAirCheck() {
+  const address = aqInput.value.trim();
+  /* Spaces do not make an address, so count the characters that carry meaning. */
+  if (address.replace(/\s/g, '').length < MIN_CHARS) {
+    showToast(MSG_SHORT);
+    return;
+  }
+
+  cancelSuggestions();
+
+  Promise.resolve(api.resolveAddress(address))
+    .then((loc) => revealAndFly(loc))
+    .catch((error) => {
+      if (!hasKey()) {
+        showToast(MSG_NO_KEY);
+        aqNote.textContent = NOTE_NO_KEY;
+      } else if (mapsState === 'failed') {
+        showToast(MSG_OFFLINE);
+        aqNote.textContent = NOTE_OFFLINE;
+      } else if (refusalCode(error)) {
+        showToast(MSG_KEY);
+        aqNote.textContent = NOTE_KEY;
+      } else {
+        showToast(MSG_NOT_FOUND);
+        aqNote.textContent = NOTE_NOT_FOUND;
+      }
+    });
+}
+
+function toggleAirMap() {
+  const collapsed = aqMapWrap.classList.toggle('is-collapsed');
+  aqMap.hidden = collapsed;
+  aqToggle.textContent = collapsed ? 'Show map' : 'Hide map';
+  aqToggle.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
+}
+
+aqInput.addEventListener('input', queueSuggestions);
+
+aqInput.addEventListener('keydown', (event) => {
+  const items = suggestionItems();
+  const open = !aqSuggestions.hidden && items.length > 0;
+
+  if (event.key === 'Escape') {
+    closeSuggestions();
+    return;
+  }
+
+  if (open && event.key === 'ArrowDown') {
+    event.preventDefault();
+    setActive(activeIndex + 1);
+    return;
+  }
+
+  if (open && event.key === 'ArrowUp') {
+    event.preventDefault();
+    setActive(activeIndex - 1);
+    return;
+  }
+
+  if (event.key !== 'Enter') return;
+
+  const chosen = open && activeIndex >= 0 ? items[activeIndex] : null;
+  if (chosen) {
+    event.preventDefault();
+    chooseSuggestion(chosen.dataset.text);
+    return;
+  }
+  handleAirCheck();
+});
+
+/* Test seam. A page may pre-seed window.BreezyAirCheck (Playwright does) and its
+   members win, so specs can drive resolveAddress/fetchSuggestions without a key. */
+const api = {
+  resolveAddress,
+  fetchSuggestions,
+  flyTo,
+  /*
+   * The real camera, read off the live map rather than off any dataset, so a
+   * spec can prove a flight landed instead of proving a write happened. Null
+   * while there is no map yet.
+   */
+  camera: () => {
+    if (!map) return null;
+    const view = readCamera(map);
+    return { lat: view.center.lat, lng: view.center.lng, zoom: view.zoom };
+  },
+  state: () => ({
+    revealed: !aqMapWrap.hidden,
+    collapsed: aqMapWrap.classList.contains('is-collapsed'),
+    saved: savedLocation ? { ...savedLocation } : null,
+    flying: rafId !== null,
+  }),
+};
+
+if (window.BreezyAirCheck) Object.assign(api, window.BreezyAirCheck);
+window.BreezyAirCheck = api;

@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="components/logos/logos.css">
 <link rel="stylesheet" href="components/features/features.css">
 <link rel="stylesheet" href="components/how/how.css">
+<link rel="stylesheet" href="components/air-quality/air-quality.css">
 <link rel="stylesheet" href="components/pricing/pricing.css">
 <link rel="stylesheet" href="components/testimonials/testimonials.css">
 <link rel="stylesheet" href="components/stats/stats.css">
@@ -52,6 +53,7 @@
     <div class="main-nav-links">
       <a class="nav-link" href="#features">Features</a>
       <a class="nav-link" href="#how">How It Works</a>
+      <a class="nav-link" href="#air-quality">Air Quality</a>
       <a class="nav-link" href="#pricing">Pricing</a>
       <a class="nav-link" href="#testimonials">Reviews</a>
       <a class="nav-link" href="#">Promotions</a>
@@ -74,6 +76,7 @@
 <div class="mobile-menu" id="mobileMenu">
   <a class="mobile-link" href="#features" onclick="closeMobile()">Features</a>
   <a class="mobile-link" href="#how" onclick="closeMobile()">How It Works</a>
+  <a class="mobile-link" href="#air-quality" onclick="closeMobile()">Air Quality</a>
   <a class="mobile-link" href="#pricing" onclick="closeMobile()">Pricing</a>
   <a class="mobile-link" href="#testimonials" onclick="closeMobile()">Reviews</a>
   <a class="mobile-link" href="#">Promotions</a>
@@ -184,6 +187,31 @@
         <h3>Breathe &#038; Subscribe</h3>
         <p>Inhale, exhale, repeat. If you stop, it&#8217;s not our fault but also please don&#8217;t cancel.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- CHECK YOUR AIR QUALITY -->
+<section class="air-quality" id="air-quality">
+  <div class="container">
+    <div class="section-label">Check Your Air Quality</div>
+    <h2 class="section-title">Where are you breathing?</h2>
+    <p class="section-sub">Type your address and we&#8217;ll fly the map to your corner of the sky.</p>
+    <div class="aq-card">
+      <div class="aq-form">
+        <label class="aq-label" for="aqAddressInput">Your address</label>
+        <div class="aq-row">
+          <input type="text" id="aqAddressInput" class="aq-input" placeholder="123 Sky Street, Denver, CO" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="aqSuggestions" aria-autocomplete="list">
+          <button class="btn btn-primary" onclick="handleAirCheck()">Check Air &rarr;</button>
+        </div>
+        <ul class="aq-suggestions" id="aqSuggestions" role="listbox" aria-label="Address suggestions" hidden></ul>
+      </div>
+      <div class="aq-mapwrap" id="aqMapWrap" hidden>
+        <div class="aq-map" id="aqMap" role="img" aria-label="Map of your location"></div>
+        <button class="aq-toggle" id="aqToggle" type="button" aria-pressed="false" aria-controls="aqMap" onclick="toggleAirMap()">Hide map</button>
+      </div>
+      <p class="aq-note" id="aqNote">The map appears once you check an address.</p>
+      <p class="aq-coords" id="aqCoords" hidden></p><!-- temporary debug readout, remove later -->
     </div>
   </div>
 </section>
@@ -375,6 +403,8 @@
 <script src="components/header/header.js"></script>
 <script src="components/faq/faq.js"></script>
 <script src="components/newsletter/newsletter.js"></script>
+<script src="config.js"></script>
+<script src="components/air-quality/air-quality.js"></script>
 <script src="base/base.js"></script>
 
 </body>

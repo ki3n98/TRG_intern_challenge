@@ -27,6 +27,8 @@ pnpm-debug.log*
 .env
 .env.*
 !.env.example
+config.js
+!config.example.js
 
 # Editors
 .vscode/*
