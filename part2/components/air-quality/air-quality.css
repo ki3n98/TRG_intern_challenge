@@ -155,4 +155,114 @@
   .aq-map {
     height: 300px;
   }
+  .aq-panel {
+    gap: 12px;
+    padding: 12px 14px;
+    bottom: 28px;
+  }
+  .aq-panel-num {
+    font-size: 1.7rem;
+  }
+}
+
+/* ── PROTOTYPE 2: dark transparent box laid over the map ──
+ *
+ * Sits in .aq-mapwrap above the map canvas, so it stays put while the camera
+ * flies. Corners are square on purpose: it reads as an instrument readout and
+ * not as another card from this page. --aq-accent is set inline on the box from
+ * the colour Google returns.
+ */
+.aq-panel {
+  position: absolute;
+  left: 14px;
+  bottom: 34px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(340px, calc(100% - 28px));
+  padding: 14px 18px;
+  background: rgb(15 23 42 / 76%);
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-left: 4px solid var(--aq-accent, var(--sky-400));
+  border-radius: 0;
+  box-shadow: 0 18px 44px rgb(2 6 23 / 45%);
+  backdrop-filter: blur(10px) saturate(140%);
+  color: #fff;
+  pointer-events: none;
+}
+
+.aq-panel[hidden] {
+  display: none;
+}
+
+.aq-panel-score {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  min-width: 58px;
+  padding-right: 16px;
+  border-right: 1px solid rgb(255 255 255 / 18%);
+}
+
+.aq-panel-num {
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -1px;
+  color: var(--aq-accent, #fff);
+  font-variant-numeric: tabular-nums;
+}
+
+.aq-panel[data-level="pending"] .aq-panel-num {
+  color: rgb(255 255 255 / 45%);
+}
+
+.aq-panel-unit {
+  margin-top: 5px;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 55%);
+}
+
+.aq-panel-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.aq-panel-cat {
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff;
+}
+
+.aq-panel-meta {
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: rgb(255 255 255 / 62%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aq-panel-scale {
+  position: relative;
+  height: 6px;
+  margin-top: 11px;
+  background: linear-gradient(90deg, var(--emerald-500) 0 16.6%, var(--amber-400) 16.6% 33.3%, var(--amber-500) 33.3% 50%, var(--rose-500) 50% 66.6%, var(--violet-500) 66.6% 83.3%, var(--slate-400) 83.3% 100%);
+}
+
+.aq-panel-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 0;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(15 23 42 / 60%);
+  transition: left 0.6s ease;
 }

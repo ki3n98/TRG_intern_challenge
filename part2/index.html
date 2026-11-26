@@ -208,6 +208,19 @@
       <div class="aq-mapwrap" id="aqMapWrap" hidden>
         <div class="aq-map" id="aqMap" role="img" aria-label="Map of your location"></div>
         <button class="aq-toggle" id="aqToggle" type="button" aria-pressed="false" aria-controls="aqMap" onclick="toggleAirMap()">Hide map</button>
+        <div class="aq-panel" id="aqPanel" hidden aria-live="polite">
+          <div class="aq-panel-score">
+            <span class="aq-panel-num" id="aqPanelNum">&mdash;</span>
+            <span class="aq-panel-unit">US AQI</span>
+          </div>
+          <div class="aq-panel-body">
+            <p class="aq-panel-cat" id="aqPanelCat">Checking the air</p>
+            <p class="aq-panel-meta" id="aqPanelMeta">Google Air Quality</p>
+            <div class="aq-panel-scale" aria-hidden="true">
+              <span class="aq-panel-mark" id="aqPanelMark"></span>
+            </div>
+          </div>
+        </div>
       </div>
       <p class="aq-note" id="aqNote">The map appears once you check an address.</p>
       <p class="aq-coords" id="aqCoords" hidden></p><!-- temporary debug readout, remove later -->

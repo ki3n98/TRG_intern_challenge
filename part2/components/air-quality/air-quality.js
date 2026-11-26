@@ -32,6 +32,34 @@ const NOTE_KEY = 'Google refused the request, which is a key problem and not a b
 
 const GEO_REFUSALS = ['REQUEST_DENIED', 'INVALID_REQUEST', 'OVER_QUERY_LIMIT', 'UNKNOWN_ERROR'];
 
+/*
+ * PROTOTYPE 2 — the reading is a dark translucent box laid over the map.
+ *
+ * The Air Quality REST endpoint takes the same key as the Maps JS API and is
+ * called straight from the page. Its payload is flat: `location.latitude` and
+ * `location.longitude`, not the `location.latLng` wrapper the docs snippet
+ * shows. `extraComputation` is rejected by this deployment, so the reading is
+ * the universal AQI plus its dominant pollutant and Google's own colour.
+ */
+const AQ_ENDPOINT = 'https://airquality.googleapis.com/v1/currentConditions:lookup';
+const AQ_SCALE_MAX = 300;
+const AQ_LEVELS = [
+  { max: 50, key: 'good', label: 'Good', color: 'var(--emerald-500)' },
+  { max: 100, key: 'moderate', label: 'Moderate', color: 'var(--amber-400)' },
+  { max: 150, key: 'sensitive', label: 'Unhealthy for sensitive groups', color: 'var(--amber-500)' },
+  { max: 200, key: 'unhealthy', label: 'Unhealthy', color: 'var(--rose-500)' },
+  { max: 300, key: 'very-unhealthy', label: 'Very unhealthy', color: 'var(--violet-500)' },
+  { max: Infinity, key: 'hazardous', label: 'Hazardous', color: 'var(--slate-800)' },
+];
+const AQ_POLLUTANTS = {
+  pm25: 'PM2.5',
+  pm10: 'PM10',
+  o3: 'ozone',
+  no2: 'NO₂',
+  so2: 'SO₂',
+  co: 'CO',
+};
+
 let savedLocation = null;
 let map = null;
 let marker = null;
@@ -43,6 +71,11 @@ let sessionToken = null;
 let requestId = 0;
 let debounceId = null;
 let activeIndex = -1;
+let airData = null;
+let airPending = false;
+let airPlace = '';
+let airId = 0;
+let panelWanted = false;
 
 const aqSection = document.getElementById('air-quality');
 const aqInput = document.getElementById('aqAddressInput');
@@ -52,6 +85,11 @@ const aqMap = document.getElementById('aqMap');
 const aqToggle = document.getElementById('aqToggle');
 const aqNote = document.getElementById('aqNote');
 const aqCoords = document.getElementById('aqCoords');
+const aqPanel = document.getElementById('aqPanel');
+const aqPanelNum = document.getElementById('aqPanelNum');
+const aqPanelCat = document.getElementById('aqPanelCat');
+const aqPanelMeta = document.getElementById('aqPanelMeta');
+const aqPanelMark = document.getElementById('aqPanelMark');
 
 /* ── Maps loading ── */
 
@@ -287,6 +325,147 @@ function flyTo(target, sink) {
   rafId = requestAnimationFrame(frame);
 }
 
+/* ── Air quality reading ── */
+
+function levelFor(aqi) {
+  return AQ_LEVELS.find((level) => aqi <= level.max) || AQ_LEVELS[AQ_LEVELS.length - 1];
+}
+
+/* Google sends the colour as 0..1 floats; the page wants a CSS colour string. */
+function cssColor(rgb, fallback) {
+  if (!rgb) return fallback;
+  const parts = [rgb.red, rgb.green, rgb.blue];
+  if (parts.some((n) => typeof n !== 'number')) return fallback;
+  return `rgb(${parts.map((n) => Math.round(n * 255)).join(' ')})`;
+}
+
+function normalizeAir(json) {
+  const indexes = (json && json.indexes) || [];
+  const index = indexes.find((item) => item && item.code === 'uaqi') || indexes[0];
+  if (!index || typeof index.aqi !== 'number') return null;
+
+  const level = levelFor(index.aqi);
+  return {
+    aqi: index.aqi,
+    display: index.aqiDisplay || String(index.aqi),
+    category: index.category || level.label,
+    level: level.key,
+    levelLabel: level.label,
+    color: cssColor(index.color, level.color),
+    pollutant: AQ_POLLUTANTS[index.dominantPollutant] || '',
+    time: json.dateTime || '',
+  };
+}
+
+function fetchAirQuality(where) {
+  if (!hasKey()) return Promise.reject(new Error('no maps key'));
+
+  return fetch(`${AQ_ENDPOINT}?key=${window.BREEZY_CONFIG.mapsKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      location: {
+        latitude: Number(where.lat),
+        longitude: Number(where.lng),
+      },
+      languageCode: 'en-US',
+    }),
+  }).then((response) => {
+    if (!response.ok) return Promise.reject(new Error(`air quality lookup returned ${response.status}`));
+    return response.json();
+  }).then(normalizeAir);
+}
+
+function timeLabel(iso) {
+  if (!iso) return '';
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return '';
+  return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function airMeta(data) {
+  const bits = [];
+  if (data.pollutant) bits.push(`mostly ${data.pollutant}`);
+  const when = timeLabel(data.time);
+  if (when) bits.push(`updated ${when}`);
+  return bits.join(' · ') || 'Google Air Quality';
+}
+
+function airSummary(data) {
+  if (!data.pollutant) return `US AQI ${data.display}, ${data.category}`;
+  return `US AQI ${data.display}, ${data.category}, mostly ${data.pollutant}`;
+}
+
+/* The box only shows while there is something to say and the map is showing. */
+function syncPanel() {
+  aqPanel.hidden = !panelWanted || aqMapWrap.classList.contains('is-collapsed');
+}
+
+function paintAirPending() {
+  panelWanted = true;
+  aqPanel.dataset.level = 'pending';
+  aqPanel.style.removeProperty('--aq-accent');
+  aqPanelNum.textContent = '···';
+  aqPanelCat.textContent = 'Checking the air';
+  aqPanelMeta.textContent = 'Google Air Quality';
+  aqPanelMark.style.left = '0%';
+  syncPanel();
+}
+
+/* Paints the box. `null` means there is no reading, so the box steps aside and
+   the map is left on its own. */
+function paintAir(data) {
+  if (!data) {
+    panelWanted = false;
+    syncPanel();
+    if (airPlace) aqNote.textContent = `Air check centred on ${airPlace}. No air quality reading came back for this spot.`;
+    return;
+  }
+
+  aqSection.dataset.aqi = String(data.aqi);
+  aqSection.dataset.aqiLevel = data.level;
+
+  panelWanted = true;
+  aqPanel.dataset.level = data.level;
+  aqPanel.style.setProperty('--aq-accent', data.color);
+  aqPanelNum.textContent = data.display;
+  aqPanelCat.textContent = data.category;
+  aqPanelMeta.textContent = airMeta(data);
+  aqPanelMark.style.left = `${Math.min(data.aqi / AQ_SCALE_MAX, 1) * 100}%`;
+  syncPanel();
+
+  if (airPlace) {
+    aqMap.setAttribute('aria-label', `Map of ${airPlace}. ${airSummary(data)}.`);
+    aqNote.textContent = `Air check centred on ${airPlace} — ${airSummary(data)}.`;
+  }
+}
+
+function requestAir(where) {
+  const id = ++airId;
+  airData = null;
+  delete aqSection.dataset.aqi;
+  delete aqSection.dataset.aqiLevel;
+
+  if (!hasKey()) {
+    airPending = false;
+    paintAir(null);
+    return;
+  }
+
+  airPending = true;
+  paintAirPending();
+  Promise.resolve(api.fetchAirQuality(where)).then((data) => {
+    if (id !== airId) return;
+    airPending = false;
+    airData = data || null;
+    paintAir(airData);
+  }).catch(() => {
+    if (id !== airId) return;
+    airPending = false;
+    paintAir(null);
+  });
+}
+
 /* ── Map + marker ── */
 
 function ensureMap() {
@@ -341,8 +520,10 @@ function revealAndFly(loc) {
   aqMap.setAttribute('aria-label', `Map of ${formatted}`);
   aqNote.textContent = `Air check centred on ${formatted}.`;
 
+  airPlace = formatted;
   ensureMap();
   placeMarker(where);
+  requestAir(where);
   api.flyTo(where);
 }
 
@@ -474,6 +655,7 @@ function handleAirCheck() {
 function toggleAirMap() {
   const collapsed = aqMapWrap.classList.toggle('is-collapsed');
   aqMap.hidden = collapsed;
+  syncPanel();
   aqToggle.textContent = collapsed ? 'Show map' : 'Hide map';
   aqToggle.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
 }
@@ -517,6 +699,7 @@ aqInput.addEventListener('keydown', (event) => {
 const api = {
   resolveAddress,
   fetchSuggestions,
+  fetchAirQuality,
   flyTo,
   /*
    * The real camera, read off the live map rather than off any dataset, so a
@@ -533,6 +716,8 @@ const api = {
     collapsed: aqMapWrap.classList.contains('is-collapsed'),
     saved: savedLocation ? { ...savedLocation } : null,
     flying: rafId !== null,
+    air: airData ? { ...airData } : null,
+    airPending,
   }),
 };
 
