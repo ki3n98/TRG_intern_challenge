@@ -8,9 +8,9 @@
  */
 
 const MAPS_BASE = 'https://maps.googleapis.com/maps/api/js';
-const START_CENTER = { lat: 20, lng: 0 };
+const START_CENTER = { lat: 32.776664, lng: -96.796988 };
 const START_ZOOM = 4;
-const WORLD_ZOOM = 0;
+const WORLD_ZOOM = 4;
 const TARGET_ZOOM = 15;
 const ZOOM_OUT_MS = 900;
 const ZOOM_IN_MS = 1600;
@@ -30,12 +30,6 @@ const NOTE_OFFLINE = 'The map could not load — check the connection or the key
 const NOTE_NOT_FOUND = 'That address did not land on the map. Add a city or postcode and check again.';
 const NOTE_KEY = 'Google refused the request, which is a key problem and not a bad address: check the key, the Map ID and the billing account behind config.js. Everything else here works without a key.';
 
-/*
- * A geocoder refusal is not a bad address. ZERO_RESULTS means nothing matched
- * what the user typed; the codes below mean Google refused to serve this key
- * (wrong key, no billing, out of quota), which is whoever edited config.js to
- * fix — so it must never be reported to the visitor as a typo.
- */
 const GEO_REFUSALS = ['REQUEST_DENIED', 'INVALID_REQUEST', 'OVER_QUERY_LIMIT', 'UNKNOWN_ERROR'];
 
 let savedLocation = null;
@@ -177,6 +171,42 @@ function lerp(from, to, k) {
   return from + (to - from) * k;
 }
 
+/* Web Mercator, normalised to the unit square. Interpolating here rather than in
+   lat/lng is what keeps the travel straight on screen: a line on the Mercator
+   plane holds a constant bearing, while a lat/lng chord bows as it crosses the
+   projection because Mercator stretches latitude toward the poles. */
+function projectX(lng) {
+  return (lng + 180) / 360;
+}
+
+function projectY(lat) {
+  const rad = (lat * Math.PI) / 180;
+  return (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2;
+}
+
+function unprojectLng(x) {
+  return x * 360 - 180;
+}
+
+function unprojectLat(y) {
+  return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+}
+
+/* The point k of the way from one camera centre to the other, along the straight
+   Mercator line between them, going the short way around the globe. */
+function glide(from, to, k) {
+  const x1 = projectX(to.lng);
+  let x0 = projectX(from.lng);
+  if (x1 - x0 > 0.5) x0 += 1;
+  else if (x0 - x1 > 0.5) x0 -= 1;
+
+  let lng = unprojectLng(lerp(x0, x1, k));
+  if (lng > 180) lng -= 360;
+  else if (lng < -180) lng += 360;
+
+  return { lat: unprojectLat(lerp(projectY(from.lat), projectY(to.lat), k)), lng };
+}
+
 function readLatLng(value) {
   if (!value) return null;
   if (typeof value.lat === 'function' && typeof value.lng === 'function') {
@@ -239,17 +269,14 @@ function flyTo(target, sink) {
 
     if (elapsed < ZOOM_OUT_MS) {
       const k = easeInOutCubic(elapsed / ZOOM_OUT_MS);
-      moveCameraTo(view, from.center, lerp(from.zoom, WORLD_ZOOM, k));
+      moveCameraTo(view, glide(from.center, to, k), lerp(from.zoom, WORLD_ZOOM, k));
       rafId = requestAnimationFrame(frame);
       return;
     }
 
     if (elapsed < ZOOM_OUT_MS + ZOOM_IN_MS) {
       const k = easeInOutCubic((elapsed - ZOOM_OUT_MS) / ZOOM_IN_MS);
-      moveCameraTo(view, {
-        lat: lerp(from.center.lat, to.lat, k),
-        lng: lerp(from.center.lng, to.lng, k),
-      }, lerp(WORLD_ZOOM, TARGET_ZOOM, k));
+      moveCameraTo(view, to, lerp(WORLD_ZOOM, TARGET_ZOOM, k));
       rafId = requestAnimationFrame(frame);
       return;
     }

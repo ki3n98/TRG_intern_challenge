@@ -451,35 +451,34 @@ test('[fly-to] a second call cancels the flight already in progress', async ({ p
     };
   });
 
-  const flyTo = (/** @type {{lat: number, lng: number}} */ target, /** @type {boolean} */ mark) =>
-    page.evaluate(
-      ([where, cut]) => {
-        const host = /** @type {any} */ (window);
-        if (cut) host.__mark = host.__calls.length;
-        host.BreezyAirCheck.flyTo(where, host.__sink);
-      },
-      [target, mark],
-    );
+  /* Launch the first flight and cut in from inside the page. A runner-side poll
+     spends most of the 900 ms pan on round trips, so it used to land the cut-in
+     after the camera had already arrived at London — the opposite of mid-flight. */
+  await page.evaluate(
+    ([where, elsewhere]) => {
+      const host = /** @type {any} */ (window);
+      host.BreezyAirCheck.flyTo(where, host.__sink);
+      const deadline = performance.now() + 5000;
+      const watch = () => {
+        const last = host.__calls[host.__calls.length - 1];
+        if (last && last.lat > 30) {
+          host.__mark = host.__calls.length;
+          host.BreezyAirCheck.flyTo(elsewhere, host.__sink);
+          return;
+        }
+        if (performance.now() < deadline) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    },
+    [LOC, DENVER],
+  );
 
-  await flyTo(LOC, false);
-  await expect
-    .poll(() => page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.state().flying))
-    .toBe(true);
-
-  /* Cut in once the first loop is climbing but nowhere near London. */
   await expect
     .poll(
-      () =>
-        page.evaluate(() => {
-          const host = /** @type {any} */ (window);
-          const last = host.__calls[host.__calls.length - 1];
-          return last ? last.lat : 0;
-        }),
-      { timeout: 10000, message: 'the first flight never got off the world view' },
+      () => page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.state().flying),
+      { timeout: 10000, message: 'the first flight never started' },
     )
-    .toBeGreaterThan(30);
-
-  await flyTo(DENVER, true);
+    .toBe(true);
   expect(await page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.state().flying)).toBe(true);
 
   await expect
@@ -501,8 +500,8 @@ test('[fly-to] a second call cancels the flight already in progress', async ({ p
   const rest = after.calls.slice(1);
   expect(rest.length).toBeGreaterThan(10);
 
-  /* London is at lat 51.52. If the first loop were still running it would keep
-     climbing past 45 while the second one heads for Denver at 39.74. */
+  /* Denver sits at lat 39.74 and the cut-in caught the camera below 45. If the first
+     loop were still driving the camera it would keep climbing to London at 51.52. */
   expect(Math.max(...rest.map((call) => call.lat))).toBeLessThan(45);
 
   const last = rest[rest.length - 1];
