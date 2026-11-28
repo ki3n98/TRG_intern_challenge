@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { test, expect } from '@playwright/test';
+import { test, expect, devices } from '@playwright/test';
 
 /* Resolved from this spec file, so the suite works from any checkout location. */
 const PAGE_URL = pathToFileURL(path.join(__dirname, '..', 'index.html')).href;
@@ -21,6 +21,17 @@ const WORLD_ZOOM = 4;
 /* A key-shaped string with no value behind it. It only has to make hasKey() true
    in the page; nothing is ever sent with it, and it is not a credential. */
 const FAKE_KEY = 'test-key-not-a-real-key';
+
+/* Playwright launches headless Chromium with --hide-scrollbars, which gives every
+   scroller a zero-width scrollbar and leaves nothing to drag. The scrollbar test
+   drives its own browser with that switch undone — a file-wide test.use() would
+   take the scrollbar's width off every other test's viewport. Playwright's own
+   --blink-settings hover hints are restated because only the last switch of that
+   name on the command line counts. */
+const CLASSIC_SCROLLBAR_ARGS = [
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,' +
+    'primaryPointerType=4,availablePointerTypes=4,hideScrollbars=false',
+];
 
 /**
  * Stand-in for a resolved geocode: the section is driven through its own
@@ -687,6 +698,327 @@ test('[suggestions] a failing fetcher never blocks manual entry', async ({ page 
   await checkAir(page);
   await expect(page.locator('#aqMapWrap')).toBeVisible();
   await expect(page.locator('#air-quality')).toHaveAttribute('data-lat', '39.740000');
+  expect(errors).toEqual([]);
+});
+
+test('[suggestions] dismisses on outside press and on focus leaving the widget', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await stubAirCheck(page);
+  await openPage(page);
+
+  const input = page.locator('#aqAddressInput');
+  const list = page.locator('#aqSuggestions');
+  const options = list.locator('li');
+  const outside = page.locator('#air-quality .aq-section-hub');
+
+  await input.fill('1 inv');
+  await expect(options).toHaveCount(2);
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+
+  /* The input is part of the widget, so a press on it is not going anywhere. */
+  await input.click();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+
+  /* Anywhere else drops the list and closes the combobox. */
+  await clickCentered(outside);
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  /* Tab-away leaves the widget too: focus lands on the submit button. */
+  await input.fill('1 inve');
+  await expect(options.first()).toHaveText('1 inve Street, London, UK');
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.air-quality .btn-primary')).toBeFocused();
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  /* An option is inside the widget, so it survives the press that selects it. */
+  await input.fill('1 inv');
+  await expect(options.first()).toHaveText('1 inv Street, London, UK');
+  await expect(list).toBeVisible();
+  const second = options.nth(1).locator('button');
+  await second.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
+  const box = await second.boundingBox();
+  if (!box) throw new Error('the second suggestion is not clickable');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(list).toBeVisible();
+  await page.mouse.up();
+  await expect(input).toHaveValue('1 inv Mews, London, UK');
+  await expect(list).toBeHidden();
+  await expect(page.locator('#aqMapWrap')).toBeVisible();
+
+  /* Check Air sits outside the widget, so its press dismisses even when the
+     address is too short to reach the check that would have closed the list. */
+  await input.fill('1 inv');
+  await expect(options.first()).toHaveText('1 inv Street, London, UK');
+  await expect(list).toBeVisible();
+  await input.evaluate((el) => {
+    /** @type {HTMLInputElement} */ (el).value = 'ab';
+  });
+  await checkAir(page);
+  await expect(page.locator('#toast')).toHaveText(MSG_SHORT);
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  expect(errors).toEqual([]);
+});
+
+test('[suggestions] a late response does not reopen a dismissed list', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  /* The first term answers at once, so the list is genuinely open; the second
+     one hangs until the test releases it. That release is the response that
+     must not land, so nothing here races the 250 ms debounce. */
+  await page.addInitScript(([loc]) => {
+    const host = /** @type {any} */ (window);
+    host.__held = 0;
+    host.__settled = 0;
+    host.__release = null;
+    host.BreezyAirCheck = {
+      resolveAddress: () => Promise.resolve(loc),
+      fetchSuggestions: (input) => {
+        if (input === '1 inv') {
+          return Promise.resolve([
+            { text: '1 inv Street, London, UK' },
+            { text: '1 inv Mews, London, UK' },
+          ]);
+        }
+        host.__held += 1;
+        return new Promise((resolve) => {
+          host.__release = (items) => {
+            host.__settled += 1;
+            resolve(items);
+          };
+        });
+      },
+    };
+  }, [LOC]);
+  await openPage(page);
+
+  const input = page.locator('#aqAddressInput');
+  const list = page.locator('#aqSuggestions');
+  const options = list.locator('li');
+  const outside = page.locator('#air-quality .aq-section-hub');
+
+  const heldCount = () => page.evaluate(() => /** @type {any} */ (window).__held);
+  const settledCount = () => page.evaluate(() => /** @type {any} */ (window).__settled);
+  const releaseLate = (/** @type {string} */ text) => page.evaluate((label) => {
+    /** @type {any} */ (window).__release([{ text: label }]);
+  }, text);
+
+  /* Open the list, start a lookup that does not answer, then press outside. */
+  await input.fill('1 inv');
+  await expect(options).toHaveCount(2);
+  await expect(list).toBeVisible();
+  await input.fill('1 inve');
+  await expect.poll(heldCount).toBe(1);
+  await expect(list).toBeVisible();
+
+  await clickCentered(outside);
+  await expect(list).toBeHidden();
+  await releaseLate('Late Mews, London, UK');
+  await expect.poll(settledCount).toBe(1);
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  /* Escape goes down the same cancel path. */
+  await input.fill('1 inv');
+  await expect(options.first()).toHaveText('1 inv Street, London, UK');
+  await expect(list).toBeVisible();
+  await input.fill('1 inve');
+  await expect.poll(heldCount).toBe(2);
+  await expect(list).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+  await releaseLate('Later Still, London, UK');
+  await expect.poll(settledCount).toBe(2);
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  expect(errors).toEqual([]);
+});
+
+test('[suggestions] a press on the list padding keeps it open and still lets Tab dismiss', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await stubAirCheck(page);
+  await openPage(page);
+
+  const input = page.locator('#aqAddressInput');
+  const list = page.locator('#aqSuggestions');
+  const options = list.locator('li');
+
+  await input.fill('1 inv');
+  await expect(options).toHaveCount(2);
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+  await list.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
+
+  const box = await list.boundingBox();
+  if (!box) throw new Error('the suggestion list has no box');
+
+  /* The <ul> carries 6px of its own padding, so 3px in from the left edge is
+     the list and not one of its options. It is not focusable, so the press also
+     blurs the input — that must not read as the user leaving the widget. */
+  await page.mouse.move(box.x + 3, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+  await page.mouse.up();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+
+  /* Same story in the top band, and against the right edge where the scrollbar
+     sits once the list overflows at MAX_SUGGESTIONS. */
+  await page.mouse.move(box.x + box.width / 2, box.y + 2);
+  await page.mouse.down();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+  await page.mouse.up();
+
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+  await page.mouse.up();
+
+  /* The guard is a flag and not a time window: once the press is over, a keyboard
+     departure is a departure again, so Tab drops the list on the way out. */
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.air-quality .btn-primary')).toBeFocused();
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
+  expect(errors).toEqual([]);
+});
+
+test('[suggestions] dragging the list scrollbar keeps it open', async ({ playwright }) => {
+  /** @type {string[]} */
+  const errors = [];
+
+  const browser = await playwright.chromium.launch({ args: CLASSIC_SCROLLBAR_ARGS });
+  try {
+    const page = await browser.newPage({ viewport: devices['Desktop Chrome'].viewport });
+    page.on('pageerror', (error) => errors.push(String(error)));
+
+    /* Eight items on purpose: the stub replaces fetchSuggestions wholesale, so the
+       production MAX_SUGGESTIONS slice never applies and all eight render — enough
+       to push the list past its 240px max-height and give it a real scrollbar. */
+    await page.addInitScript(
+      ([loc]) => {
+        /** @type {any} */ (window).BreezyAirCheck = {
+          resolveAddress: () => Promise.resolve(loc),
+          fetchSuggestions: (input) =>
+            Promise.resolve(
+              Array.from({ length: 8 }, (_, i) => ({
+                text: `${input} Street ${i + 1}, London, UK`,
+              })),
+            ),
+        };
+      },
+      [LOC],
+    );
+    await openPage(page);
+
+    const input = page.locator('#aqAddressInput');
+    const list = page.locator('#aqSuggestions');
+    const options = list.locator('li');
+
+    await input.fill('1 inv');
+    await expect(options).toHaveCount(8);
+    await expect(list).toBeVisible();
+    expect(await input.getAttribute('aria-expanded')).toBe('true');
+    await list.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
+
+    /* A list that does not overflow has no scrollbar, and the press below would
+       land on an option and prove nothing. */
+    const box = await list.boundingBox();
+    if (!box) throw new Error('the suggestion list has no box');
+    const metrics = await list.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(
+      metrics.scrollHeight,
+      'the eight suggestions must overflow the list, or there is no scrollbar to drag',
+    ).toBeGreaterThan(metrics.clientHeight);
+
+    /* Nothing in this repo styles ::-webkit-scrollbar, so the list gets the
+       classic ~15px Chromium scrollbar and 3px in from the right edge is on it.
+       The thumb starts at the top of the track, so a press at mid-height grabs it
+       and dragging down scrolls. */
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2 + 60);
+    await page.mouse.up();
+
+    await expect(list).toBeVisible();
+    expect(await input.getAttribute('aria-expanded')).toBe('true');
+
+    /* The scroll is what proves the press was on the scrollbar and not on an
+       option, where it would have chosen that option instead. */
+    const scrollTop = await list.evaluate((el) => el.scrollTop);
+    expect(scrollTop, 'the drag must actually scroll the list').toBeGreaterThan(0);
+
+    /* Nothing was chosen: the input still holds what was typed and the map is
+       still the hidden state a choice would have replaced. */
+    await expect(input).toHaveValue('1 inv');
+    await expect(page.locator('#aqMapWrap')).toBeHidden();
+
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('[suggestions] escape from an option button closes the list back to the input', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await stubAirCheck(page);
+  await openPage(page);
+
+  const input = page.locator('#aqAddressInput');
+  const list = page.locator('#aqSuggestions');
+  const options = list.locator('li');
+
+  await input.fill('1 inv');
+  await expect(options).toHaveCount(2);
+  await expect(list).toBeVisible();
+
+  const first = options.nth(0).locator('button');
+  await first.focus();
+  await expect(first).toBeFocused();
+  await expect(list).toBeVisible();
+  expect(await input.getAttribute('aria-expanded')).toBe('true');
+
+  /* The option is a sibling of the input, so the input's keydown never sees it. */
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+  await expect(input).toBeFocused();
+
+  /* And the widget is still usable afterwards. */
+  await input.fill('1 inve');
+  await expect(options.first()).toHaveText('1 inve Street, London, UK');
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+  expect(await input.getAttribute('aria-expanded')).toBe('false');
+
   expect(errors).toEqual([]);
 });
 

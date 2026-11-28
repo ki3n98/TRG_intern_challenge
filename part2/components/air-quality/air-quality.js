@@ -63,6 +63,7 @@ let sessionToken = null;
 let requestId = 0;
 let debounceId = null;
 let activeIndex = -1;
+let pressInside = false;
 let airData = null;
 let airPending = false;
 let airPlace = '';
@@ -510,6 +511,7 @@ function suggestionItems() {
 }
 
 function closeSuggestions() {
+  disarmDismissal();
   aqSuggestions.hidden = true;
   aqInput.setAttribute('aria-expanded', 'false');
   aqInput.removeAttribute('aria-activedescendant');
@@ -525,6 +527,57 @@ function cancelSuggestions() {
   }
   requestId += 1;
   closeSuggestions();
+}
+
+/* Light dismissal, the way a native <select> behaves: a press outside the widget
+   or focus leaving it drops the list, and it drops the lookup that is still in
+   flight with it. The widget is the input and the list only, so pressing Check
+   Air counts as going outside. Node.contains and not closest(), because a
+   pointerdown target can be a text node; focusout and not blur, because blur
+   does not bubble and a document-level listener would never see it. */
+function isInsideWidget(target) {
+  return target === aqInput || aqSuggestions.contains(target);
+}
+
+function onDismissPress(event) {
+  if (isInsideWidget(event.target)) {
+    pressInside = true;
+    return;
+  }
+  pressInside = false;
+  cancelSuggestions();
+}
+
+/* The list itself is not focusable, so a press on its padding or its scrollbar
+   blurs the input to the body. That focusout is the list's own doing, not the
+   user leaving, and pointerdown always precedes it while pointerup always
+   follows, so the flag covers exactly the gap between the two. Focus that fell
+   out through the list is picked back up on release, otherwise the next Tab
+   would leave the body and no focusout would ever be seen again. */
+function onDismissRelease() {
+  pressInside = false;
+  if (aqSuggestions.hidden || isInsideWidget(document.activeElement)) return;
+  aqInput.focus();
+}
+
+function onDismissFocusout(event) {
+  if (!isInsideWidget(event.target)) return;
+  if (isInsideWidget(event.relatedTarget)) return;
+  if (pressInside) return;
+  cancelSuggestions();
+}
+
+function armDismissal() {
+  pressInside = false;
+  document.addEventListener('pointerdown', onDismissPress, { capture: true });
+  document.addEventListener('pointerup', onDismissRelease);
+  document.addEventListener('focusout', onDismissFocusout);
+}
+
+function disarmDismissal() {
+  document.removeEventListener('pointerdown', onDismissPress, { capture: true });
+  document.removeEventListener('pointerup', onDismissRelease);
+  document.removeEventListener('focusout', onDismissFocusout);
 }
 
 function clearSuggestions() {
@@ -565,6 +618,7 @@ function renderSuggestions(items) {
   });
 
   aqSuggestions.hidden = false;
+  armDismissal();
   aqInput.setAttribute('aria-expanded', 'true');
   activeIndex = -1;
 }
@@ -643,7 +697,7 @@ aqInput.addEventListener('keydown', (event) => {
   const open = !aqSuggestions.hidden && items.length > 0;
 
   if (event.key === 'Escape') {
-    closeSuggestions();
+    cancelSuggestions();
     return;
   }
 
@@ -668,6 +722,14 @@ aqInput.addEventListener('keydown', (event) => {
     return;
   }
   handleAirCheck();
+});
+
+/* An option button holds focus, so its keydown never reaches the input; Escape
+   has to be caught here too, and focus goes back where it came from. */
+aqSuggestions.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || aqSuggestions.hidden) return;
+  cancelSuggestions();
+  aqInput.focus();
 });
 
 /* Test seam. A page may pre-seed window.BreezyAirCheck (Playwright does) and its
