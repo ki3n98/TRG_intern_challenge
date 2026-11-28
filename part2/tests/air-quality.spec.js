@@ -751,16 +751,16 @@ test('[breezy score] keeps the Google number and puts our verdict and colour on 
   page.on('pageerror', (error) => errors.push(String(error)));
 
   /* The four bands and the colours each one is painted with — ours, from the
-     stylesheet. `accent` is the saturated band colour on the border; the
-     headline is that colour lifted 30% toward white so it clears 4.5:1 on the
-     panel, which is what `headline` pins. Google's own colour in every response
-     below is the green it sends for air it likes, so a matching accent proves
-     the page ignored it. */
+     stylesheet. `accent` is the saturated band colour on the border and on the
+     scale; the headline is that same colour darkened 24% toward black in oklab,
+     which keeps the hue but clears 3:1 on the light panel, which is what
+     `headline` pins. Google's own colour in every response below is the green it
+     sends for air it likes, so a matching accent proves the page ignored it. */
   const cases = [
-    { aqi: 75, band: 'orange', verdict: 'Genuinely foul', accent: 'rgb(245, 158, 11)', headline: 'rgb(250, 189, 115)' },
-    { aqi: 19, band: 'red', verdict: 'A slow act of self-harm', accent: 'rgb(244, 63, 94)', headline: 'rgb(255, 131, 141)' },
-    { aqi: 85, band: 'yellow', verdict: 'Only just breathable', accent: 'rgb(251, 191, 36)', headline: 'rgb(253, 211, 125)' },
-    { aqi: 90, band: 'green', verdict: 'Barely tolerable', accent: 'rgb(16, 185, 129)', headline: 'rgb(119, 207, 166)' },
+    { aqi: 75, band: 'orange', verdict: 'Genuinely foul', accent: 'rgb(245, 158, 11)', headline: 'rgb(170, 108, 5)' },
+    { aqi: 19, band: 'red', verdict: 'A slow act of self-harm', accent: 'rgb(244, 63, 94)', headline: 'rgb(169, 41, 63)' },
+    { aqi: 85, band: 'yellow', verdict: 'Only just breathable', accent: 'rgb(251, 191, 36)', headline: 'rgb(174, 131, 21)' },
+    { aqi: 90, band: 'green', verdict: 'Barely tolerable', accent: 'rgb(16, 185, 129)', headline: 'rgb(7, 127, 87)' },
   ];
 
   await pinConfig(page, FAKE_KEY);
@@ -865,7 +865,7 @@ test('[breezy copy] the intro line and the pitch line survive from pending to pa
   await stubAirEndpoint(page, [{ never: true }, { body: airReading(85) }]);
   await openPage(page);
 
-  expect(await page.locator('#air-quality .section-sub').textContent())
+  expect(await page.locator('#air-quality .aq-section-hub').textContent())
     .toBe('Everything below is scored on the Breezy Air Index, 0 to 100. Only ours reaches 100.');
 
   const pitch = page.locator('.aq-panel-pitch');
