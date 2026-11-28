@@ -110,7 +110,7 @@ function loadMaps() {
     };
     const script = document.createElement('script');
     script.src = `${MAPS_BASE}?key=${window.BREEZY_CONFIG.mapsKey}` +
-      '&v=weekly&libraries=geocoding,marker,places&callback=__breezyMapsReady';
+      '&loading=async&v=weekly&libraries=geocoding,marker,places&callback=__breezyMapsReady';
     script.async = true;
     script.onerror = () => {
       mapsState = 'failed';
