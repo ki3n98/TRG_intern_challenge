@@ -1,6 +1,6 @@
 /* ── PRICING ── */
 .pricing {
-  background: #fff;
+  background:  var(--sky-50);
 }
 
 .pricing-grid {
