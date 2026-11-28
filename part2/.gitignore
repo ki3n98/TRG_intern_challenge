@@ -9,9 +9,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Keep LLM/agent session logs tracked (challenge deliverable)
-!llm_logs/**
-
 # Playwright
 /test-results/
 /playwright-report/
