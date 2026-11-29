@@ -207,7 +207,7 @@ const page = `<!DOCTYPE html>
   </p>
   <table>
     <thead>
-      <tr><th>Started</th><th>First prompt</th><th>Model</th><th>Size</th></tr>
+      <tr><th>Started (UTC)</th><th>First prompt</th><th>Model</th><th>Size</th></tr>
     </thead>
     <tbody>
 ${sessions.map(row).join('\n')}
