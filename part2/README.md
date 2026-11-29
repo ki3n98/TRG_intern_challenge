@@ -38,4 +38,4 @@ Once an address resolves, `fetchAirQuality()` sends a POST request to Google's A
 5. Checking Firefox DevTools console output surfaced Google's `loading=async` performance warning on the Maps script tag; adding `&loading=async` resolved it cleanly while verifying the remaining WebGL/CSP-probe warnings were third-party Firefox/Google Maps noise.
 
 ## Working with AI tools
-I used AI coding assistants iteratively throughout Part 2 and reviewing/testing every change with linters, Playwright, and DevTools. Unedited session transcripts are saved in `../llm_logs/`.
+I used AI coding assistants iteratively throughout Part 2 and reviewing/testing every change with linters, Playwright, and DevTools. Unedited session transcripts are saved in `../llm_logs/` and are browsable in the browser at <https://ki3n98.github.io/TRG_intern_challenge/llm-logs/>.

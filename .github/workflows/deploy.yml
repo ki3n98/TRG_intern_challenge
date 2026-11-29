@@ -1,4 +1,4 @@
-name: Deploy Breezy (Part 2) to GitHub Pages
+name: Deploy Breezy (Part 2) and AI session transcripts to GitHub Pages
 
 on:
   push:
@@ -43,6 +43,15 @@ jobs:
             };
             process.stdout.write(`window.BREEZY_CONFIG = ${JSON.stringify(cfg)};\n`);
           ' > _site/config.js
+
+      # GitHub never renders HTML files held in a repo, so the exported session
+      # logs are published as real pages instead. The exports are copied, never
+      # edited; only the generated index is new.
+      - name: Publish AI session transcripts
+        run: |
+          mkdir -p _site/llm-logs
+          find llm_logs part1 -maxdepth 1 -name 'pi-session-*.html' -exec cp -t _site/llm-logs/ {} +
+          node .github/scripts/build-log-index.mjs _site/llm-logs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
