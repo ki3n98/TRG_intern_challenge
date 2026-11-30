@@ -6,7 +6,7 @@ Reading `toggleFaq(btn)` showed it only ever adds `.open` and has no closing log
 
 I then added logic to close the FAQ sections that were still open before opening the clicked one. `toggleFaq` now strips `.open` from every `.faq-q.open` and `.faq-a.open` element first, then re-adds it to the clicked pair only when it wasn't already open. With the other sections cleared, the if/else collapses to a single `if (!isOpen)` block, and at most one FAQ is open at a time.
 
-I did not use AI to solve this problem; I used it to write this process.md. The unedited transcript of that session is `pi-session-2026-11-24T22-38-22-190Z_01a20fb5-cbed-7717-834d-54d962358abd.html` in this folder, or online: <https://ki3n98.github.io/TRG_intern_challenge/llm-logs/>.
+I did not use AI to solve this problem; I used it to write this README.md. The unedited transcript of that session is `pi-session-2026-11-24T22-38-22-190Z_01a20fb5-cbed-7717-834d-54d962358abd.html` in this folder, or online: <https://ki3n98.github.io/TRG_intern_challenge/llm-logs/>.
 ```
 function toggleFaq(btn) {
   const answer = btn.nextElementSibling;
