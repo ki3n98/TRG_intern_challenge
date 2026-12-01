@@ -8,7 +8,7 @@ Two-part take-home test (see `Intern Code Test Instructions.docx`).
 | --- | --- |
 | [Part 1](part1/README.md) | Fixed the FAQ accordion, which could open but never close. Write-up in `part1/README.md`. |
 | [Part 2](part2/README.md) | New "Check Your Air Quality" section (lazy-loaded Google Maps, accessible address combobox, live air-quality overlay), built after refactoring the single-file original into `base/` + `components/<section>/` and adding Playwright, ESLint, and Stylelint coverage. |
-| [AI session transcripts](https://ki3n98.github.io/TRG_intern_challenge/llm-logs/) | Unedited coding-agent transcripts for all of the above, 9 sessions. |
+| [AI session transcripts](https://ki3n98.github.io/TRG_intern_challenge/llm-logs/) | Unedited coding-agent transcripts for all of the above, 10 sessions. |
 
 ## Reading the transcripts
 
@@ -40,3 +40,7 @@ To exercise the real Maps and Air Quality calls, copy `config.example.js` to
 `config.js` (`config.js` is gitignored) and paste your own `mapsKey` / `mapId`. The
 opt-in live specs additionally need `LIVE_MAPS=1` and a `GOOGLE_MAP_KEY` in
 `.env`.
+
+The live demo does ship a key to the browser, because that is how the Maps JS API
+works; [`part2/README.md`](part2/README.md#note-on-the-key-the-live-demo-uses)
+explains why and how to deploy your own.

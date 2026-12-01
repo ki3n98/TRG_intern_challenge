@@ -53,6 +53,9 @@ Locally, with no `config.js`, the page degrades gracefully (the map stays hidden
 3. Ensure **Maps JavaScript API**, **Geocoding API**, **Places API (New)**, and **Air Quality API** are enabled on that key's Google Cloud project.
 4. To run the opt-in live Playwright specs (`tests/air-quality-live.spec.js`), set `GOOGLE_MAP_KEY` (and optionally `GOOGLE_MAP_ID`) in `part2/.env` and run `LIVE_MAPS=1 npm test`.
 
+### Note on the key the live demo uses
+The Maps JavaScript API runs in the browser, so the key the [live demo](https://ki3n98.github.io/TRG_intern_challenge/) uses is delivered to — and readable in the page source by — every visitor. That is inherent to any client-side Maps embed rather than a leak in this project: the key is never committed (it lives in the gitignored `config.js` / `.env` locally and is written into the deployed `config.js` by `.github/workflows/deploy.yml` from GitHub Actions secrets), and the page deliberately makes no Google request until a visitor actually uses the map, so an ordinary page view cannot spend anything. Anyone re-deploying this site should use their own key and apply Google's standard safeguards on it — an HTTP referrer restriction to their own domain, a per-API quota cap, and a billing alert — instead of reusing the demo key. For completeness: the unedited AI transcripts published under [`/llm-logs/`](https://ki3n98.github.io/TRG_intern_challenge/llm-logs/) also contain a key in the tool output where it was configured, and they are published verbatim on purpose — so treat the demo key as public.
+
 ## What I Would Improve With More Time
 
 - **Add a lightweight backend proxy with caching:** Moving Air Quality and Geocoding lookups behind a small serverless endpoint would keep API keys off the client, allow rate limiting, and let nearby/repeated lookups share a short-TTL cache.
