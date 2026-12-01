@@ -86,7 +86,7 @@ async function clickCentered(locator) {
  */
 async function submitAddress(page, address) {
   await page.locator('#aqAddressInput').fill(address);
-  await clickCentered(page.locator('.air-quality .btn-primary'));
+  await clickCentered(page.locator('.air-quality .aq-row .btn-primary'));
 }
 
 /**

@@ -10,9 +10,20 @@ const INDEX_HTML = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'ut
 
 const MSG_SHORT = '⚠️ Type an address so we know whose air to check.';
 const MSG_NOT_FOUND = '🤔 We could not find that address. Try adding a city or postcode.';
+const MSG_OFFLINE = '🌐 The map could not load right now — your address is still in the box.';
+const NOTE_OFFLINE = 'The map could not load — check the connection or the key in config.js, then check your address again.';
+const MSG_GEO_DENIED = '🙈 No location? No problem — type your address above.';
+const MSG_GEO_UNAVAILABLE = '🛰️ Your device could not get a fix. Try again, or type your address.';
+const MSG_GEO_TIMEOUT = '⏳ Finding you took too long. Type your address instead.';
+const MSG_GEO_UNSUPPORTED = '🧭 This browser cannot share a location. Type your address instead.';
+const GEO_LABEL = '⚲ Use my location';
+const GEO_LOCATING = '⚲ Locating…';
+const GEO_OPTIONS = { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 };
 const ADDRESS = '1 Inverness Terrace, London';
 const LOC = { lat: 51.520924, lng: -0.140354, formattedAddress: `${ADDRESS}, UK` };
 const DENVER = { lat: 39.7392, lng: -104.9903 };
+const FIX = { lat: 40.758, lng: -73.9855, accuracy: 42 };
+const FIX_LATE = { lat: 35.6895, lng: 139.6917, accuracy: 0 };
 
 /* Mirrors WORLD_ZOOM in components/air-quality/air-quality.js: the flight never
    dips below this zoom, it starts here and climbs to TARGET_ZOOM from here. */
@@ -63,6 +74,90 @@ function stubAirCheck(page, options = {}) {
 }
 
 /**
+ * Answer the browser's location prompt without one. The suite runs on a file://
+ * origin, where Playwright's own permission grants do not apply, so the page is
+ * handed a stand-in navigator.geolocation instead: the page's own locate() still
+ * runs, and the options it gives getCurrentPosition are recorded — the only way
+ * to prove the real timeout rather than restate it.
+ *
+ * `{ fix }` lands a position, `{ code }` fails with a PositionError-shaped code,
+ * `delay` holds the answer, `never` never answers. Pass `seam: true` to seed the
+ * answer onto window.BreezyAirCheck.locate instead, which proves the seam wins
+ * over the built-in (window.__seamLocate says it ran); the recorder stays
+ * installed either way, so a test can still assert that getCurrentPosition was
+ * never reached.
+ *
+ * window.BreezyAirCheck.ensureMaps is stubbed on every call and counted on
+ * window.__ensureMapsCalls, because a locate press now loads Maps: left alone,
+ * the default suite would open a socket to maps.googleapis.com.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {{ fix?: { lat: number, lng: number, accuracy?: number }, code?: number, delay?: number, never?: boolean, seam?: boolean }} [outcome]
+ */
+function stubLocate(page, outcome = {}) {
+  return page.addInitScript((want) => {
+    const host = /** @type {any} */ (window);
+    host.__locateCalls = [];
+    host.__ensureMapsCalls = 0;
+    host.__seamLocate = false;
+    host.__geoOutcome = want;
+
+    /* Read at call time, so one page can be walked through several outcomes. */
+    const answer = () => {
+      const now = host.__geoOutcome;
+      if (now.never) return new Promise(() => { /* the fix never lands */ });
+
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          if (now.code !== undefined) {
+            reject(Object.assign(new Error('stubbed position error'), { code: now.code }));
+            return;
+          }
+          resolve({
+            coords: {
+              latitude: now.fix.lat,
+              longitude: now.fix.lng,
+              accuracy: now.fix.accuracy,
+            },
+          });
+        }, now.delay || 0);
+      });
+    };
+
+    Object.defineProperty(navigator, 'geolocation', {
+      value: {
+        getCurrentPosition: (success, error, options) => {
+          host.__locateCalls.push(options);
+          answer().then(success, error);
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const stub = host.BreezyAirCheck || {};
+    stub.ensureMaps = () => {
+      host.__ensureMapsCalls += 1;
+      return Promise.resolve();
+    };
+
+    if (want.seam) {
+      stub.locate = () => {
+        host.__seamLocate = true;
+        host.__locateCalls.push({ via: 'seam' });
+        return answer().then((position) => ({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+        }));
+      };
+    }
+
+    host.BreezyAirCheck = stub;
+  }, outcome);
+}
+
+/**
  * Pin window.BREEZY_CONFIG before any page script runs, so a local config.js on
  * a developer's machine cannot change what a test proves.
  *
@@ -106,9 +201,10 @@ function pinKeyless(page) {
  * the verdict and the accent are ours and not Google's.
  *
  * @param {number} score
+ * @param {string} [pollutant] the value sent as dominantPollutant
  * @returns {Record<string, unknown>}
  */
-function airReading(score) {
+function airReading(score, pollutant = 'pm25') {
   return {
     indexes: [
       {
@@ -116,7 +212,7 @@ function airReading(score) {
         aqi: score,
         aqiDisplay: String(score),
         category: 'Good air quality',
-        dominantPollutant: 'pm25',
+        dominantPollutant: pollutant,
         color: { red: 0.0627, green: 0.7255, blue: 0.5059 },
       },
     ],
@@ -219,7 +315,7 @@ function toastText(page) {
  * @param {import('@playwright/test').Page} page
  */
 async function checkAir(page) {
-  const submit = page.locator('.air-quality .btn-primary');
+  const submit = page.locator('.air-quality .aq-row .btn-primary');
   await submit.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
   await submit.click();
 }
@@ -734,7 +830,7 @@ test('[suggestions] dismisses on outside press and on focus leaving the widget',
   await expect(options.first()).toHaveText('1 inve Street, London, UK');
   await expect(list).toBeVisible();
   await page.keyboard.press('Tab');
-  await expect(page.locator('.air-quality .btn-primary')).toBeFocused();
+  await expect(page.locator('.air-quality .aq-row .btn-primary')).toBeFocused();
   await expect(list).toBeHidden();
   expect(await input.getAttribute('aria-expanded')).toBe('false');
 
@@ -897,7 +993,7 @@ test('[suggestions] a press on the list padding keeps it open and still lets Tab
   /* The guard is a flag and not a time window: once the press is over, a keyboard
      departure is a departure again, so Tab drops the list on the way out. */
   await page.keyboard.press('Tab');
-  await expect(page.locator('.air-quality .btn-primary')).toBeFocused();
+  await expect(page.locator('.air-quality .aq-row .btn-primary')).toBeFocused();
   await expect(list).toBeHidden();
   expect(await input.getAttribute('aria-expanded')).toBe('false');
 
@@ -1282,4 +1378,722 @@ test('[stale] a slow first reading never paints over a faster second one', async
   await expect(page.locator('#aqPanelCat')).toHaveText('A slow act of self-harm');
 
   expect(errors).toEqual([]);
+});
+
+/* ── Use my location ── */
+
+test('[locate] button is shown when geolocation is available', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await openPage(page);
+
+  await expect(page.locator('#aqLocate')).toBeVisible();
+  expect(await page.locator('#aqLocate').getAttribute('hidden')).toBeNull();
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LABEL);
+  await expect(page.locator('#aqLocate')).toBeEnabled();
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] button is hidden when the browser cannot share a location', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await page.addInitScript(() => {
+    /* `delete navigator.geolocation` finds nothing of its own to delete, because
+       the property lives on Navigator.prototype, so shadow it with nothing. */
+    Object.defineProperty(navigator, 'geolocation', { value: undefined, configurable: true });
+  });
+  await openPage(page);
+
+  await expect(page.locator('#aqLocate')).toBeHidden();
+  expect(await page.evaluate(() => document.getElementById('aqLocate').hasAttribute('hidden'))).toBe(true);
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] one press asks for a position once with coarse bounded options', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { fix: FIX });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect
+    .poll(() => page.evaluate(() => /** @type {any} */ (window).__locateCalls.length))
+    .toBe(1);
+
+  const calls = await page.evaluate(() => /** @type {any} */ (window).__locateCalls);
+  expect(calls).toHaveLength(1);
+
+  /* Coarse is enough — the Air Quality API resolves at 500 m — and the timeout
+     is the one thing getCurrentPosition never defaults, so a weak GPS cannot
+     hold the button forever. */
+  expect(calls[0]).toEqual(GEO_OPTIONS);
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] the button is disabled and busy while a fix is in flight', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { never: true });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect(page.locator('#aqLocate')).toBeDisabled();
+  await expect(page.locator('#aqLocate')).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LOCATING);
+
+  /* A second press while the first is still out asks for nothing: a disabled
+     button fires no click, and the guard behind it returns before geolocation. */
+  await page.locator('#aqLocate').click({ force: true });
+  await page.evaluate(() => /** @type {any} */ (window).handleLocate());
+
+  expect(await page.evaluate(() => /** @type {any} */ (window).__locateCalls)).toHaveLength(1);
+  await expect(page.locator('#aqLocate')).toBeDisabled();
+  await expect(page.locator('#aqLocate')).toHaveAttribute('aria-busy', 'true');
+});
+
+test('[locate] a granted fix reveals the map, scores the air and leaves the input empty', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  /* Held back so the note is written first by the fix and only then rewritten
+     with the verdict, which is the line a user actually ends up reading. */
+  await stubAirEndpoint(page, [{ body: airReading(72), delay: 1500 }]);
+  await stubLocate(page, { fix: FIX });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect(page.locator('#aqMapWrap')).toBeVisible();
+  await expect(page.locator('#aqNote')).toContainText('your location (±42 m)');
+  await expect(page.locator('#aqPanelNum')).toHaveText('72');
+
+  /* One press loads Maps exactly once, and only through the seam. */
+  expect(await page.evaluate(() => /** @type {any} */ (window).__ensureMapsCalls)).toBe(1);
+
+  /* The composed line the reading leaves behind, not the transient one the fix
+     wrote on its way in. */
+  await expect(page.locator('#aqNote')).toHaveText(
+    'Air check centred on your location (±42 m) — Breezy score 72, genuinely foul.',
+  );
+
+  const after = await page.evaluate(() => {
+    const section = document.getElementById('air-quality');
+    const host = /** @type {any} */ (window);
+    return {
+      lat: section.dataset.lat,
+      lng: section.dataset.lng,
+      value: /** @type {HTMLInputElement} */ (document.getElementById('aqAddressInput')).value,
+      saved: host.BreezyAirCheck.state().saved,
+      label: document.getElementById('aqMap').getAttribute('aria-label'),
+      local: localStorage.length,
+      session: sessionStorage.length,
+    };
+  });
+
+  expect(after.lat).toBe('40.758000');
+  expect(after.lng).toBe('-73.985500');
+  expect(after.saved).toMatchObject({ lat: FIX.lat, lng: FIX.lng });
+  expect(after.label).toContain('your location');
+
+  /* Nothing is typed and nothing is reverse-geocoded into the box. */
+  expect(after.value).toBe('');
+
+  /* The coordinate lives in memory and on the section, and nowhere else. */
+  expect(after.local).toBe(0);
+  expect(after.session).toBe(0);
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] a denied permission falls back to the address box', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { code: 1 });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect(page.locator('#toast')).toHaveText(MSG_GEO_DENIED);
+
+  /* #toast has no aria-live, so the note carries the same instruction. */
+  const note = await page.locator('#aqNote').innerText();
+  expect(note).toContain('No location shared');
+  expect(note).toContain('type your address');
+
+  await expect(page.locator('#aqLocate')).toBeEnabled();
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LABEL);
+  expect(await page.locator('#aqLocate').getAttribute('aria-busy')).toBeNull();
+  await expect(page.locator('#aqMapWrap')).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] an unavailable fix and a timeout each get their own message', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { code: 2 });
+  await openPage(page);
+
+  /** @type {string[]} */
+  const toasts = [];
+
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#toast')).toHaveText(MSG_GEO_UNAVAILABLE);
+  toasts.push(await toastText(page));
+
+  await page.evaluate(() => {
+    /** @type {any} */ (window).__geoOutcome = { code: 3 };
+  });
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#toast')).toHaveText(MSG_GEO_TIMEOUT);
+  toasts.push(await toastText(page));
+
+  /* Anything the spec has no code for is treated as "this browser cannot". */
+  await page.evaluate(() => {
+    /** @type {any} */ (window).__geoOutcome = { code: 0 };
+  });
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#toast')).toHaveText(MSG_GEO_UNSUPPORTED);
+  toasts.push(await toastText(page));
+
+  expect(new Set(toasts).size).toBe(3);
+
+  const note = await page.locator('#aqNote').innerText();
+  expect(note).toContain('No location shared');
+  expect(note).toContain('type your address');
+
+  await expect(page.locator('#aqLocate')).toBeEnabled();
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LABEL);
+  expect(await page.locator('#aqLocate').getAttribute('aria-busy')).toBeNull();
+  await expect(page.locator('#aqMapWrap')).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] no key explains config.js and never asks the browser', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinKeyless(page);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { fix: FIX });
+  await openPage(page);
+
+  await expect(page.locator('#aqLocate')).toBeVisible();
+  await clickCentered(page.locator('#aqLocate'));
+
+  const toast = await toastText(page);
+  expect(toast).toContain('config.js');
+  expect(await page.locator('#aqNote').innerText()).toContain('config.js');
+
+  /* No permission prompt for a map that cannot be drawn. */
+  expect(await page.evaluate(() => /** @type {any} */ (window).__locateCalls)).toHaveLength(0);
+  await expect(page.locator('#aqMapWrap')).toBeHidden();
+  await expect(page.locator('#aqLocate')).toBeEnabled();
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LABEL);
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] a late fix does not overwrite a newer address search', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  /* Through the seam, so this doubles as proof that a pre-seeded locate wins. */
+  await stubLocate(page, { fix: FIX_LATE, delay: 800, seam: true });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+  await expect
+    .poll(() => page.evaluate(() => /** @type {any} */ (window).__locateCalls.length))
+    .toBe(1);
+
+  /* Proof the fix came from the pre-seeded seam member and not from the page's
+     own locate(), which is what the override is supposed to win against. */
+  expect(await page.evaluate(() => /** @type {any} */ (window).__seamLocate)).toBe(true);
+
+  /* An address goes in and lands while the fix is still on its way. */
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanelNum')).toHaveText('72');
+  expect(await page.evaluate(() => document.getElementById('air-quality').dataset.lat)).toBe('51.520924');
+
+  /* The fix arrives last and must be dropped on the floor. */
+  await page.waitForTimeout(1400);
+
+  const after = await page.evaluate(() => ({
+    lat: document.getElementById('air-quality').dataset.lat,
+    lng: document.getElementById('air-quality').dataset.lng,
+    note: document.getElementById('aqNote').textContent,
+  }));
+
+  expect(after.lat).toBe('51.520924');
+  expect(after.lng).toBe('-0.140354');
+  expect(after.note).toContain(ADDRESS);
+  expect(after.note).not.toContain('your location');
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] accuracy is rounded into the note and omitted when absent', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  /* No reading ever lands, so the note stays the line the fix wrote. */
+  await stubAirEndpoint(page, [{ never: true }]);
+  await stubLocate(page, { fix: { lat: FIX.lat, lng: FIX.lng, accuracy: 137.6 } });
+  await openPage(page);
+
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#aqNote')).toHaveText('Air check centred on your location (±138 m).');
+
+  await page.evaluate(() => {
+    /** @type {any} */ (window).__geoOutcome = { fix: { lat: 40.758, lng: -73.9855 } };
+  });
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#aqNote')).toHaveText('Air check centred on your location.');
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] a maps load failure keeps the map hidden', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { fix: FIX });
+  /* Seeded last so it wins over the resolving stub stubLocate installs: the load
+     fails the way a Maps script that cannot load fails, without a request. */
+  await page.addInitScript(() => {
+    const host = /** @type {any} */ (window);
+    const stub = host.BreezyAirCheck || {};
+    stub.ensureMaps = () => Promise.reject(new Error('maps script failed to load'));
+    host.BreezyAirCheck = stub;
+  });
+  await openPage(page);
+
+  /* The loader's own state after a failed script, so the failure is classified as
+     offline rather than as a geolocation problem. Read back to prove the write. */
+  await page.evaluate('mapsState = "failed"');
+  expect(await page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.mapsState())).toBe('failed');
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect(page.locator('#toast')).toHaveText(MSG_OFFLINE);
+  const toast = await toastText(page);
+  expect(toast).not.toContain('cannot share a location');
+  expect(await page.locator('#aqNote').innerText()).toBe(NOTE_OFFLINE);
+
+  /* A fix is worthless without the map to put it on, so the box never opens. */
+  await expect(page.locator('#aqMapWrap')).toBeHidden();
+  expect(await page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.state().revealed)).toBe(false);
+
+  await expect(page.locator('#aqLocate')).toBeEnabled();
+  await expect(page.locator('#aqLocate')).toHaveText(GEO_LABEL);
+  expect(await page.locator('#aqLocate').getAttribute('aria-busy')).toBeNull();
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] a geolocation failure after a failed maps load is not blamed on the map', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { code: 1 });
+  await openPage(page);
+
+  /* An earlier press already lost the Maps script, so the loader sits at 'failed'
+     before this one starts. The failure this press hits belongs to geolocation,
+     and the stage that failed is the only thing that can tell the two apart. */
+  await page.evaluate('mapsState = "failed"');
+  expect(await page.evaluate(() => /** @type {any} */ (window).BreezyAirCheck.mapsState())).toBe('failed');
+
+  await clickCentered(page.locator('#aqLocate'));
+
+  await expect(page.locator('#toast')).toHaveText(MSG_GEO_DENIED);
+  const note = await page.locator('#aqNote').innerText();
+  expect(note).toContain('No location shared');
+  expect(note).not.toContain('The map could not load');
+  await expect(page.locator('#aqMapWrap')).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
+test('[locate] no maps request before a locate press', async ({ page }) => {
+  /** @type {string[]} */
+  const requests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('maps.googleapis.com')) requests.push(request.url());
+  });
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72) }]);
+  await stubLocate(page, { fix: FIX });
+  await openPage(page);
+
+  expect(requests).toEqual([]);
+  expect(await page.locator('#aqMapWrap').isHidden()).toBe(true);
+
+  await clickCentered(page.locator('#aqLocate'));
+  await expect(page.locator('#aqMapWrap')).toBeVisible();
+  await page.waitForTimeout(500);
+
+  /* The press really did reach the load, and the load was the stubbed one. */
+  expect(await page.evaluate(() => /** @type {any} */ (window).__ensureMapsCalls)).toBe(1);
+  expect(requests).toEqual([]);
+});
+
+/* ── The matched blend ──
+ *
+ * The dominant pollutant picks the blend and the feature, the band picks the
+ * plan, and the pricing and features sections react to nothing but the two
+ * attributes the reading puts on <html>. As everywhere in this file, the key is
+ * faked and the Air Quality endpoint is answered in-page, so no test reaches
+ * Google.
+ */
+
+const BLENDS = [
+  { pollutant: 'pm25', name: 'Himalayan Peak Reserve No. 1', line: 'Filtered through granite, snow and one very expensive supply chain.', feature: 'mountain' },
+  { pollutant: 'pm10', name: 'Sahara, Deconstructed', line: 'We flew the dust in, then removed it. That is the whole product.', feature: 'lab' },
+  { pollutant: 'o3', name: 'Post-Storm Coastal No. 7', line: 'Hand-captured after the third wave, when the ozone finally got the memo.', feature: 'carbon' },
+  { pollutant: 'no2', name: 'Rush Hour Detox, Vintage 2026', line: 'Sampled 400 metres upwind of a motorway, then judged for years.', feature: 'delivery' },
+  { pollutant: 'so2', name: 'Volcanic Estate, Small Batch', line: 'Notes of brimstone, matches and quiet regret. Sommelier-rated.', feature: 'dna' },
+  { pollutant: 'co', name: 'The Underground Garage Reserve', line: 'Discontinued in most countries. Revived, somehow.', feature: 'lab' },
+];
+
+const HOUSE_BLEND = {
+  name: 'Breezy House Blend',
+  line: 'Unspecified air from an unspecified place, priced with great confidence.',
+  feature: 'dna',
+};
+
+/**
+ * The blend block and the two <html> attributes it owns, in one round trip. The
+ * attributes are the whole cross-section contract, so a test that reads only the
+ * block would pass with the pricing and features rules dead.
+ */
+function readBlend() {
+  const blend = /** @type {HTMLElement} */ (document.getElementById('aqBlend'));
+  return {
+    hidden: blend.hidden,
+    name: /** @type {HTMLElement} */ (document.getElementById('aqBlendName')).textContent,
+    line: /** @type {HTMLElement} */ (document.getElementById('aqBlendLine')).textContent,
+    plan: /** @type {HTMLElement} */ (document.getElementById('aqBlendPlan')).textContent,
+    htmlPlan: document.documentElement.dataset.plan,
+    htmlFeature: document.documentElement.dataset.feature,
+  };
+}
+
+/**
+ * Computed box-shadow of every card matching a selector, in page order.
+ *
+ * @param {string} selector
+ */
+function shadowsOf(selector) {
+  return Array.from(document.querySelectorAll(selector)).map((card) => getComputedStyle(card).boxShadow);
+}
+
+test('[blend] the dominant pollutant picks the blend', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, BLENDS.map((blend) => ({ body: airReading(72, blend.pollutant) })));
+  await openPage(page);
+
+  expect(await page.locator('#aqBlend').isHidden()).toBe(true);
+
+  /* Tag the static node: swapping its textContent keeps the tag, rebuilding the
+     block in JS would not. */
+  await page.evaluate(() => {
+    /** @type {HTMLElement} */ (document.getElementById('aqBlendName')).dataset.tag = 'static';
+  });
+
+  for (const blend of BLENDS) {
+    await submitAddress(page, ADDRESS);
+    await expect(page.locator('#aqBlend')).toBeVisible();
+
+    const shown = await page.evaluate(readBlend);
+    expect(shown.name, `blend for ${blend.pollutant}`).toBe(blend.name);
+    expect(shown.line, `line for ${blend.pollutant}`).toBe(blend.line);
+    expect(shown.htmlFeature, `feature for ${blend.pollutant}`).toBe(blend.feature);
+    expect(await page.locator('#aqBlendName').getAttribute('data-tag'), `node for ${blend.pollutant}`).toBe('static');
+  }
+
+  expect(errors).toEqual([]);
+});
+
+test('[blend] the band picks the plan', async ({ page }) => {
+  const cases = [
+    { aqi: 95, band: 'green', plan: 'Casual Breather', key: 'casual' },
+    { aqi: 85, band: 'yellow', plan: 'Power Inhaler', key: 'power' },
+    { aqi: 75, band: 'orange', plan: 'Power Inhaler', key: 'power' },
+    { aqi: 40, band: 'red', plan: 'Enterprise Lung', key: 'enterprise' },
+  ];
+
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, cases.map((testCase) => ({ body: airReading(testCase.aqi) })));
+  await openPage(page);
+
+  for (const testCase of cases) {
+    await submitAddress(page, ADDRESS);
+    await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', testCase.band);
+
+    const blend = await page.evaluate(readBlend);
+    expect(blend.plan, `plan for ${testCase.aqi}`).toBe(testCase.plan);
+    expect(blend.htmlPlan, `data-plan for ${testCase.aqi}`).toBe(testCase.key);
+
+    /* The pollutant is the same in all four readings, so the feature holds still
+       while the plan moves: the two inputs are independent. */
+    expect(blend.htmlFeature).toBe('mountain');
+  }
+});
+
+test('[blend] an unknown pollutant falls back to the house blend', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [
+    { body: airReading(72, 'nh3') },
+    /* A spot whose index carries no dominantPollutant at all. */
+    { body: { indexes: [{ code: 'uaqi', aqi: 72, aqiDisplay: '72' }], dateTime: '2026-07-21T14:30:00Z' } },
+  ]);
+  await openPage(page);
+
+  for (const label of ['nh3', 'no pollutant']) {
+    await submitAddress(page, ADDRESS);
+    await expect(page.locator('#aqBlend')).toBeVisible();
+
+    const blend = await page.evaluate(readBlend);
+    expect(blend.name, label).toBe(HOUSE_BLEND.name);
+    expect(blend.line, label).toBe(HOUSE_BLEND.line);
+    expect(blend.htmlFeature, label).toBe(HOUSE_BLEND.feature);
+    expect(blend.htmlPlan, label).toBe('power');
+  }
+});
+
+test('[blend] pollutant keys match case-insensitively', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [
+    { body: airReading(72, 'PM2.5') },
+    { body: airReading(72, 'NO2') },
+  ]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlendName')).toHaveText(BLENDS[0].name);
+  expect(await page.evaluate(readBlend)).toMatchObject({ htmlFeature: 'mountain' });
+
+  /* The same normalised key is what names the pollutant in the panel meta. */
+  expect(await page.locator('#aqPanelMeta').innerText()).toContain('mostly PM2.5');
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlendName')).toHaveText(BLENDS[3].name);
+  const second = await page.evaluate(readBlend);
+  expect(second.htmlFeature).toBe('delivery');
+  expect(await page.locator('#aqPanelMeta').innerText()).toContain('mostly NO₂');
+});
+
+test('[blend] the recommended card swaps its badge', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(95) }, { body: airReading(85) }]);
+  await openPage(page);
+
+  /* Nothing is recommended before a reading, so no badge is showing. */
+  expect(await page.locator('.rec-tag').first().isHidden()).toBe(true);
+  await expect(page.locator('.price-card[data-plan="power"] .popular-tag')).toBeVisible();
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlend')).toBeVisible();
+
+  const casual = page.locator('.price-card[data-plan="casual"] .rec-tag');
+  await expect(casual).toBeVisible();
+  await expect(casual).toHaveText('Recommended for you');
+  await expect(page.locator('.price-card[data-plan="power"] .rec-tag')).toBeHidden();
+  await expect(page.locator('.price-card[data-plan="enterprise"] .rec-tag')).toBeHidden();
+  expect(await page.locator('.price-card[data-plan="casual"]').evaluate((el) => getComputedStyle(el).borderColor)).toBe('rgb(56, 189, 248)');
+
+  /* The Power card is the one with a badge of its own: the recommendation
+     replaces it rather than stacking a second one on top. */
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanel')).toHaveAttribute('data-band', 'yellow');
+
+  await expect(page.locator('.price-card[data-plan="power"] .rec-tag')).toBeVisible();
+  await expect(page.locator('.price-card[data-plan="power"] .popular-tag')).toBeHidden();
+  await expect(page.locator('.price-card[data-plan="casual"] .rec-tag')).toBeHidden();
+});
+
+test('[blend] the matched feature card is ringed', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(72, 'so2') }, { body: airReading(72, 'pm25') }]);
+  await openPage(page);
+
+  const plain = await page.evaluate(shadowsOf, '.feature-card');
+  expect(plain).toHaveLength(6);
+  expect(plain.every((shadow) => shadow === 'none')).toBe(true);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlend')).toBeVisible();
+
+  /* SO₂ matches the DNA-Matched card, and only that one. */
+  const dna = 1;
+  const rings = await page.evaluate(shadowsOf, '.feature-card');
+  expect(rings[dna]).not.toBe('none');
+  expect(rings.filter((shadow) => shadow !== 'none')).toHaveLength(1);
+  expect(await page.locator('.feature-card[data-feature="dna"]').evaluate((el) => getComputedStyle(el).borderColor)).toBe('rgb(56, 189, 248)');
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlendName')).toHaveText(BLENDS[0].name);
+
+  const moved = await page.evaluate(shadowsOf, '.feature-card');
+  expect(moved[0]).not.toBe('none');
+
+  /* box-shadow is transitioned, so the ring it lost fades rather than snaps. */
+  await expect
+    .poll(() => page.evaluate(
+      (index) => getComputedStyle(document.querySelectorAll('.feature-card')[index]).boxShadow,
+      dna,
+    ))
+    .toBe('none');
+});
+
+test('[blend] a new search clears the blend and the badges', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [
+    { body: airReading(95) },
+    { body: airReading(40), delay: 1500 },
+  ]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlend')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.plan)).toBe('casual');
+
+  await submitAddress(page, ADDRESS);
+
+  /* Cleared the moment the new search starts, not when its reading lands: a
+     stale recommendation is worse than none. */
+  await expect(page.locator('#aqBlend')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.plan)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.feature)).toBeUndefined();
+
+  await expect(page.locator('#aqBlend')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.plan)).toBe('enterprise');
+});
+
+test('[blend] hide map keeps the blend block', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(85) }]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqPanel')).toBeVisible();
+  await expect(page.locator('#aqBlend')).toBeVisible();
+
+  await clickCentered(page.locator('#aqToggle'));
+
+  await expect(page.locator('#aqPanel')).toBeHidden();
+  await expect(page.locator('#aqBlend')).toBeVisible();
+  await expect(page.locator('#aqBlendCta')).toBeVisible();
+
+  /* The CTA has to be pressable, which is why it is not in the panel. */
+  expect(await page.locator('#aqBlendCta').evaluate((el) => getComputedStyle(el).pointerEvents)).not.toBe('none');
+});
+
+test('[blend] no reading leaves the blend hidden', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [
+    { body: airReading(95) },
+    { body: { indexes: [], dateTime: '2026-07-21T14:30:00Z' } },
+    { body: { indexes: [{ code: 'uaqi', aqi: 'not a number' }] } },
+  ]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlend')).toBeVisible();
+
+  for (const label of ['no indexes', 'unreadable aqi']) {
+    await submitAddress(page, ADDRESS);
+    await expect(page.locator('#aqPanel')).toBeHidden();
+
+    const blend = await page.evaluate(readBlend);
+    expect(blend.hidden, label).toBe(true);
+    expect(blend.htmlPlan, label).toBeUndefined();
+    expect(blend.htmlFeature, label).toBeUndefined();
+  }
+});
+
+test('[blend] the cta links to pricing', async ({ page }) => {
+  await pinConfig(page, FAKE_KEY);
+  await stubAirCheck(page);
+  await stubAirEndpoint(page, [{ body: airReading(40) }]);
+  await openPage(page);
+
+  await submitAddress(page, ADDRESS);
+  await expect(page.locator('#aqBlend')).toBeVisible();
+
+  const cta = page.locator('#aqBlendCta');
+  await expect(cta).toHaveAttribute('href', '#pricing');
+  await expect(cta).toContainText('Match me with');
+  await expect(cta).toContainText('Enterprise Lung');
+  await expect(cta).toContainText('→');
+  expect(await page.locator('#aqBlendPlan').textContent()).toBe('Enterprise Lung');
 });

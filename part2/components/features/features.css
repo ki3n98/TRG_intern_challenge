@@ -42,3 +42,30 @@
   color: var(--slate-500);
   font-size: 0.95rem;
 }
+
+/* The blend's feature is named on <html data-feature> by the air-quality
+   section; this section only ever reacts to it. */
+html[data-feature="mountain"] .feature-card[data-feature="mountain"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}
+html[data-feature="dna"] .feature-card[data-feature="dna"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}
+html[data-feature="carbon"] .feature-card[data-feature="carbon"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}
+html[data-feature="delivery"] .feature-card[data-feature="delivery"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}
+html[data-feature="lab"] .feature-card[data-feature="lab"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}
+html[data-feature="community"] .feature-card[data-feature="community"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-lg);
+}

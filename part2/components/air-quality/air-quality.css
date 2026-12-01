@@ -26,6 +26,41 @@
   margin-bottom: 10px;
 }
 
+.aq-labelrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.aq-labelrow .aq-label {
+  margin-bottom: 0;
+}
+
+.aq-geo {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  color: var(--sky-600);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.aq-geo:hover {
+  color: var(--sky-700);
+}
+.aq-geo[disabled] {
+  color: var(--slate-400);
+  cursor: default;
+}
+.aq-geo[hidden] {
+  display: none;
+}
+
 .aq-row {
   display: flex;
   gap: 10px;
@@ -138,6 +173,45 @@
   font-size: 0.8rem;
   color: var(--slate-500);
   margin-top: 14px;
+}
+
+.aq-blend {
+  margin-top: 20px;
+  padding: 20px 22px;
+  border: 1.5px solid var(--sky-200);
+  border-left: 4px solid var(--sky-400);
+  border-radius: var(--radius);
+  background: var(--sky-50);
+}
+.aq-blend[hidden] {
+  display: none;
+}
+
+.aq-blend-kicker {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: var(--sky-600);
+}
+
+.aq-blend-name {
+  margin-top: 6px;
+  font-family: 'Playfair Display', serif;
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--slate-900);
+}
+
+.aq-blend-line {
+  margin-top: 6px;
+  font-size: 0.9rem;
+  color: var(--slate-600);
+}
+
+.aq-blend-cta {
+  margin-top: 16px;
 }
 
 @media (width <= 768px) {

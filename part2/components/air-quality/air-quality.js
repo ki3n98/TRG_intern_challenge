@@ -1,10 +1,11 @@
 /* global showToast, google */
-/* exported handleAirCheck, toggleAirMap */
+/* exported handleAirCheck, handleLocate, toggleAirMap */
 
 /*
- * The Google Maps JS API is loaded lazily, on the first submit, and only when a
- * key exists in window.BREEZY_CONFIG (see config.example.js). Having no key is
- * the normal state of this page: the section explains that instead of failing.
+ * The Google Maps JS API is loaded lazily, on the first address submit or the
+ * first "use my location" press, and only when a key exists in
+ * window.BREEZY_CONFIG (see config.example.js). Having no key is the normal
+ * state of this page: the section explains that instead of failing.
  */
 
 const MAPS_BASE = 'https://maps.googleapis.com/maps/api/js';
@@ -32,6 +33,16 @@ const NOTE_KEY = 'Google refused the request, which is a key problem and not a b
 
 const GEO_REFUSALS = ['REQUEST_DENIED', 'INVALID_REQUEST', 'OVER_QUERY_LIMIT', 'UNKNOWN_ERROR'];
 
+const GEO_TIMEOUT_MS = 8000;
+const GEO_MAX_AGE_MS = 60000;
+const GEO_LABEL = '⚲ Use my location';
+const GEO_LOCATING = '⚲ Locating…';
+const MSG_GEO_DENIED = '🙈 No location? No problem — type your address above.';
+const MSG_GEO_UNAVAILABLE = '🛰️ Your device could not get a fix. Try again, or type your address.';
+const MSG_GEO_TIMEOUT = '⏳ Finding you took too long. Type your address instead.';
+const MSG_GEO_UNSUPPORTED = '🧭 This browser cannot share a location. Type your address instead.';
+const NOTE_GEO_FALLBACK = 'No location shared — type your address above and check your air that way.';
+
 
 const AQ_ENDPOINT = 'https://airquality.googleapis.com/v1/currentConditions:lookup';
 const AQ_BANDS = [
@@ -51,6 +62,17 @@ const AQ_POLLUTANTS = {
   so2: 'SO₂',
   co: 'CO',
 };
+const AQ_BLENDS = {
+  pm25: { name: 'Himalayan Peak Reserve No. 1', line: 'Filtered through granite, snow and one very expensive supply chain.', feature: 'mountain' },
+  pm10: { name: 'Sahara, Deconstructed', line: 'We flew the dust in, then removed it. That is the whole product.', feature: 'lab' },
+  o3: { name: 'Post-Storm Coastal No. 7', line: 'Hand-captured after the third wave, when the ozone finally got the memo.', feature: 'carbon' },
+  no2: { name: 'Rush Hour Detox, Vintage 2026', line: 'Sampled 400 metres upwind of a motorway, then judged for years.', feature: 'delivery' },
+  so2: { name: 'Volcanic Estate, Small Batch', line: 'Notes of brimstone, matches and quiet regret. Sommelier-rated.', feature: 'dna' },
+  co: { name: 'The Underground Garage Reserve', line: 'Discontinued in most countries. Revived, somehow.', feature: 'lab' },
+};
+const AQ_BLEND_FALLBACK = { name: 'Breezy House Blend', line: 'Unspecified air from an unspecified place, priced with great confidence.', feature: 'dna' };
+const AQ_BAND_PLANS = { green: 'casual', yellow: 'power', orange: 'power', red: 'enterprise' };
+const AQ_PLAN_LABELS = { casual: 'Casual Breather', power: 'Power Inhaler', enterprise: 'Enterprise Lung' };
 
 let savedLocation = null;
 let map = null;
@@ -69,6 +91,8 @@ let airPending = false;
 let airPlace = '';
 let airId = 0;
 let panelWanted = false;
+let locating = false;
+let searchId = 0;
 
 const aqSection = document.getElementById('air-quality');
 const aqInput = document.getElementById('aqAddressInput');
@@ -77,11 +101,20 @@ const aqMapWrap = document.getElementById('aqMapWrap');
 const aqMap = document.getElementById('aqMap');
 const aqToggle = document.getElementById('aqToggle');
 const aqNote = document.getElementById('aqNote');
+const aqLocate = document.getElementById('aqLocate');
 const aqPanel = document.getElementById('aqPanel');
 const aqPanelNum = document.getElementById('aqPanelNum');
 const aqPanelCat = document.getElementById('aqPanelCat');
 const aqPanelMeta = document.getElementById('aqPanelMeta');
 const aqPanelMark = document.getElementById('aqPanelMark');
+const aqBlend = document.getElementById('aqBlend');
+const aqBlendName = document.getElementById('aqBlendName');
+const aqBlendLine = document.getElementById('aqBlendLine');
+const aqBlendPlan = document.getElementById('aqBlendPlan');
+
+/* A browser that cannot share a location, or a page served where it is not
+   allowed, never gets a button that would only fail. */
+if (geoAvailable()) aqLocate.hidden = false;
 
 /* ── Maps loading ── */
 
@@ -325,6 +358,12 @@ function bandFor(score) {
   return AQ_BANDS.find((band) => score >= band.min) || AQ_BANDS[AQ_BANDS.length - 1];
 }
 
+/* The API sends lowercase codes but its reference page shows chemical symbols,
+   so dots and case are stripped before anything is looked up. */
+function pollutantKey(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 function normalizeAir(json) {
   const indexes = (json && json.indexes) || [];
   const index = indexes.find((item) => item && item.code === 'uaqi') || indexes[0];
@@ -336,7 +375,8 @@ function normalizeAir(json) {
     display: String(index.aqi),
     band: band.key,
     verdict: band.verdict,
-    pollutant: AQ_POLLUTANTS[index.dominantPollutant] || '',
+    pollutant: AQ_POLLUTANTS[pollutantKey(index.dominantPollutant)] || '',
+    pollutantKey: pollutantKey(index.dominantPollutant),
     time: json.dateTime || '',
   };
 }
@@ -379,6 +419,31 @@ function airSummary(data) {
   return `Breezy score ${data.display}, ${data.verdict.toLowerCase()}`;
 }
 
+function clearBlend() {
+  aqBlend.hidden = true;
+  delete document.documentElement.dataset.plan;
+  delete document.documentElement.dataset.feature;
+}
+
+/* The pollutant picks the blend and the feature, the band picks the plan; the
+   two <html> attributes are the whole contract with pricing and features. */
+function paintBlend(data) {
+  if (!data) {
+    clearBlend();
+    return;
+  }
+
+  const blend = AQ_BLENDS[data.pollutantKey] || AQ_BLEND_FALLBACK;
+  const plan = AQ_BAND_PLANS[data.band] || 'power';
+
+  aqBlendName.textContent = blend.name;
+  aqBlendLine.textContent = blend.line;
+  aqBlendPlan.textContent = AQ_PLAN_LABELS[plan];
+  document.documentElement.dataset.plan = plan;
+  document.documentElement.dataset.feature = blend.feature;
+  aqBlend.hidden = false;
+}
+
 function syncPanel() {
   aqPanel.hidden = !panelWanted || aqMapWrap.classList.contains('is-collapsed');
 }
@@ -394,6 +459,8 @@ function paintAirPending() {
 }
 
 function paintAir(data) {
+  paintBlend(data);
+
   if (!data) {
     panelWanted = false;
     syncPanel();
@@ -424,6 +491,7 @@ function requestAir(where) {
   airData = null;
   delete aqSection.dataset.aqi;
   delete aqSection.dataset.aqiBand;
+  clearBlend();
 
   if (!hasKey()) {
     airPending = false;
@@ -651,6 +719,108 @@ function queueSuggestions() {
   }, DEBOUNCE_MS);
 }
 
+/* ── Geolocation ── */
+
+function geoAvailable() {
+  return Boolean(navigator.geolocation) && Boolean(window.isSecureContext);
+}
+
+/**
+ * One coarse fix, bounded so a weak GPS cannot hang the page: getCurrentPosition
+ * has no timeout of its own, it waits forever.
+ *
+ * @returns {Promise<{lat: number, lng: number, accuracy: number}>}
+ */
+function locate() {
+  if (!navigator.geolocation) return Promise.reject(new Error('geolocation unsupported'));
+
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const coords = position.coords;
+        resolve({
+          lat: coords.latitude,
+          lng: coords.longitude,
+          accuracy: typeof coords.accuracy === 'number' ? coords.accuracy : 0,
+        });
+      },
+      (error) => reject(error),
+      { enableHighAccuracy: false, timeout: GEO_TIMEOUT_MS, maximumAge: GEO_MAX_AGE_MS },
+    );
+  });
+}
+
+/**
+ * Which message a geolocation failure earns. Reads the code the spec puts on the
+ * error, falling back to a coerced one so a stand-in that only carries a string
+ * still lands somewhere sensible.
+ *
+ * @param {any} error
+ * @returns {string}
+ */
+function geoMessage(error) {
+  const code = error && typeof error.code === 'number' ? error.code : (Number(error && error.code) || 0);
+  if (code === 1) return MSG_GEO_DENIED;
+  if (code === 2) return MSG_GEO_UNAVAILABLE;
+  if (code === 3) return MSG_GEO_TIMEOUT;
+  return MSG_GEO_UNSUPPORTED;
+}
+
+function handleLocate() {
+  if (locating) return;
+
+  /* No point waking a permission prompt that has nowhere to put the answer. */
+  if (!hasKey()) {
+    showToast(MSG_NO_KEY);
+    aqNote.textContent = NOTE_NO_KEY;
+    return;
+  }
+
+  cancelSuggestions();
+
+  const id = ++searchId;
+  locating = true;
+  let stage = 'locate';
+  aqLocate.disabled = true;
+  aqLocate.setAttribute('aria-busy', 'true');
+  aqLocate.textContent = GEO_LOCATING;
+
+  Promise.resolve(api.locate())
+    .then((fix) => {
+      if (id !== searchId) return;
+      const meters = Number(fix && fix.accuracy) || 0;
+      const label = meters > 0 ? `your location (±${Math.round(meters)} m)` : 'your location';
+
+      /* The map is only worth revealing once the API behind it is there, so a
+         failed script falls back instead of opening an empty box. */
+      stage = 'maps';
+      return Promise.resolve(api.ensureMaps()).then(() => {
+        if (id !== searchId) return;
+        revealAndFly({
+          lat: Number(fix.lat),
+          lng: Number(fix.lng),
+          formattedAddress: label,
+        });
+      });
+    })
+    .catch((error) => {
+      if (id !== searchId) return;
+      if (stage === 'maps') {
+        showToast(MSG_OFFLINE);
+        aqNote.textContent = NOTE_OFFLINE;
+        return;
+      }
+      showToast(geoMessage(error));
+      aqNote.textContent = NOTE_GEO_FALLBACK;
+    })
+    .finally(() => {
+      locating = false;
+      aqLocate.disabled = false;
+      aqLocate.removeAttribute('aria-busy');
+      aqLocate.textContent = GEO_LABEL;
+    });
+}
+
 /* ── Public behaviour ── */
 
 function handleAirCheck() {
@@ -661,10 +831,14 @@ function handleAirCheck() {
     return;
   }
 
+  const id = ++searchId;
   cancelSuggestions();
 
   Promise.resolve(api.resolveAddress(address))
-    .then((loc) => revealAndFly(loc))
+    .then((loc) => {
+      if (id !== searchId) return;
+      revealAndFly(loc);
+    })
     .catch((error) => {
       if (!hasKey()) {
         showToast(MSG_NO_KEY);
@@ -739,6 +913,8 @@ const api = {
   fetchSuggestions,
   fetchAirQuality,
   flyTo,
+  locate,
+  ensureMaps: () => loadMaps(),
   /*
    * The real camera, read off the live map rather than off any dataset, so a
    * spec can prove a flight landed instead of proving a write happened. Null
@@ -749,6 +925,9 @@ const api = {
     const view = readCamera(map);
     return { lat: view.center.lat, lng: view.center.lng, zoom: view.zoom };
   },
+  /* Read-only, so a spec can tell a Maps failure from a geolocation failure
+     instead of guessing at which one it is looking at. */
+  mapsState: () => mapsState,
   state: () => ({
     revealed: !aqMapWrap.hidden,
     collapsed: aqMapWrap.classList.contains('is-collapsed'),
@@ -756,6 +935,7 @@ const api = {
     flying: rafId !== null,
     air: airData ? { ...airData } : null,
     airPending,
+    locating,
   }),
 };
 

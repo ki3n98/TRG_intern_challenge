@@ -131,32 +131,32 @@
     <h2 class="section-title">Air, but make it ✨ premium ✨</h2>
     <p class="section-sub">We ruined a perfectly free resource by adding a subscription model. You&#8217;re welcome.</p>
     <div class="features-grid">
-      <div class="feature-card">
+      <div class="feature-card" data-feature="mountain">
         <div class="feature-icon" style="background:#dbeafe;">🏔️</div>
         <h3>Mountain-Sourced™</h3>
         <p>Each batch is harvested at peak altitude by our trained Air Sommeliers using proprietary glass jars.</p>
       </div>
-      <div class="feature-card">
+      <div class="feature-card" data-feature="dna">
         <div class="feature-icon" style="background:#fce7f3;">🧬</div>
         <h3>DNA-Matched Blends</h3>
         <p>Our AI analyzes your 23andMe data to craft a bespoke nitrogen-oxygen ratio. Patent pending.</p>
       </div>
-      <div class="feature-card">
+      <div class="feature-card" data-feature="carbon">
         <div class="feature-icon" style="background:#d1fae5;">🌿</div>
         <h3>Carbon-Neutral Carbon</h3>
         <p>We offset our CO₂ by thinking really hard about trees. It&#8217;s basically the same thing.</p>
       </div>
-      <div class="feature-card">
+      <div class="feature-card" data-feature="delivery">
         <div class="feature-icon" style="background:#fef3c7;">⚡</div>
         <h3>Instant Delivery</h3>
         <p>Our patented &#8220;Open a Window&#8221; technology ensures same-second delivery anywhere on Earth.</p>
       </div>
-      <div class="feature-card">
+      <div class="feature-card" data-feature="lab">
         <div class="feature-icon" style="background:#ede9fe;">🔬</div>
         <h3>Lab-Verified Purity</h3>
         <p>Every batch is tested by scientists who definitely exist and are not just our intern in a lab coat.</p>
       </div>
-      <div class="feature-card">
+      <div class="feature-card" data-feature="community">
         <div class="feature-icon" style="background:#ffe4e6;">🤝</div>
         <h3>Community Breathing</h3>
         <p>Join our Discord of 50k+ breathers. Share tips, techniques, and which nostril you prefer.</p>
@@ -199,7 +199,10 @@
     <p class="aq-section-hub">Everything below is scored on the Breezy Air Index, 0 to 100. Only ours reaches 100.</p>
     <div class="aq-card">
       <div class="aq-form">
-        <label class="aq-label" for="aqAddressInput">Your address</label>
+        <div class="aq-labelrow">
+          <label class="aq-label" for="aqAddressInput">Your address</label>
+          <button class="aq-geo" id="aqLocate" type="button" onclick="handleLocate()" hidden>&#9906; Use my location</button>
+        </div>
         <div class="aq-row">
           <input type="text" id="aqAddressInput" class="aq-input" placeholder="123 Sky Street, Denver, CO" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="aqSuggestions" aria-autocomplete="list">
           <button class="btn btn-primary" onclick="handleAirCheck()">Check Air &rarr;</button>
@@ -226,6 +229,12 @@
         </div>
       </div>
       <p class="aq-note" id="aqNote">The map appears once you check an address.</p>
+      <div class="aq-blend" id="aqBlend" hidden>
+        <p class="aq-blend-kicker">Your matched blend</p>
+        <p class="aq-blend-name" id="aqBlendName">Breezy House Blend</p>
+        <p class="aq-blend-line" id="aqBlendLine">Unspecified air from an unspecified place, priced with great confidence.</p>
+        <a class="btn btn-primary aq-blend-cta" id="aqBlendCta" href="#pricing">Match me with <span id="aqBlendPlan">Power Inhaler</span> &rarr;</a>
+      </div>
     </div>
   </div>
 </section>
@@ -237,7 +246,8 @@
     <h2 class="section-title">Choose your atmosphere</h2>
     <p class="section-sub" style="margin:0 auto;">All plans include unlimited access to Earth&#8217;s atmosphere (terms apply).</p>
     <div class="pricing-grid">
-      <div class="price-card">
+      <div class="price-card" data-plan="casual">
+        <div class="rec-tag">Recommended for you</div>
         <h3>Casual Breather</h3>
         <p class="desc">For the air-curious</p>
         <div class="price"><sup>$</sup>9<sub>/mo</sub></div>
@@ -249,7 +259,8 @@
         </ul>
         <button class="btn btn-secondary" onclick="showToast('🫁 Welcome aboard, Casual Breather!')">Get Started</button>
       </div>
-      <div class="price-card popular">
+      <div class="price-card popular" data-plan="power">
+        <div class="rec-tag">Recommended for you</div>
         <div class="popular-tag">Most Popular</div>
         <h3>Power Inhaler</h3>
         <p class="desc">For serious oxygen enthusiasts</p>
@@ -263,7 +274,8 @@
         </ul>
         <button class="btn btn-primary" onclick="showToast('🎉 Power Inhaler activated! Take a deep breath.')">Start Free Trial</button>
       </div>
-      <div class="price-card">
+      <div class="price-card" data-plan="enterprise">
+        <div class="rec-tag">Recommended for you</div>
         <h3>Enterprise Lung</h3>
         <p class="desc">For teams that breathe together</p>
         <div class="price"><sup>$</sup>99<sub>/mo</sub></div>

@@ -41,6 +41,52 @@
   padding: 4px 16px;
   border-radius: 100px;
 }
+
+/* The recommendation badge takes the popular badge's exact slot, and only one
+   of the two is ever shown: .rec-tag stays off until <html> names this plan. */
+.rec-tag {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  background: linear-gradient(135deg, var(--emerald-500), var(--sky-500));
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  padding: 4px 16px;
+  border-radius: 100px;
+}
+
+html[data-plan="casual"] .price-card[data-plan="casual"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-xl);
+}
+html[data-plan="casual"] .price-card[data-plan="casual"] .rec-tag {
+  display: block;
+}
+
+html[data-plan="power"] .price-card[data-plan="power"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-xl);
+}
+html[data-plan="power"] .price-card[data-plan="power"] .rec-tag {
+  display: block;
+}
+html[data-plan="power"] .price-card[data-plan="power"] .popular-tag {
+  display: none;
+}
+
+html[data-plan="enterprise"] .price-card[data-plan="enterprise"] {
+  border-color: var(--sky-400);
+  box-shadow: 0 0 0 1px var(--sky-400), var(--shadow-xl);
+}
+html[data-plan="enterprise"] .price-card[data-plan="enterprise"] .rec-tag {
+  display: block;
+}
+
 .price-card h3 {
   font-size: 1.3rem;
   margin-bottom: 4px;
